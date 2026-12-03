@@ -22,7 +22,7 @@ internal enum class DiagnosticMetric(val domain: String, val unit: String = "cou
     TRACKPAD_EXTRACTED_UNAVAILABLE("trackpad"), TRACKPAD_OWNER_CHANGED("trackpad"),
     TRACKPAD_BEGIN_OK("trackpad"), TRACKPAD_BOUNDS_REQUEST_REJECTED("trackpad"),
     TRACKPAD_BOUNDS_REQUEST_EXCEPTION("trackpad"), TRACKPAD_SPATIAL_READY("trackpad"),
-    TRACKPAD_SPATIAL_UNAVAILABLE("trackpad"), TRACKPAD_MOVE_INACTIVE("trackpad"),
+    TRACKPAD_SPATIAL_BYPASSED("trackpad"), TRACKPAD_SPATIAL_UNAVAILABLE("trackpad"), TRACKPAD_MOVE_INACTIVE("trackpad"),
     TRACKPAD_EDGE_INACTIVE("trackpad"), TRACKPAD_MOVE_OK("trackpad"),
     TRACKPAD_MOVE_NO_CHANGE("trackpad"), TRACKPAD_SELECTION_REJECTED("trackpad"),
     TRACKPAD_EDGE_OK("trackpad"), TRACKPAD_EDGE_NO_CHANGE("trackpad"),

@@ -13,6 +13,7 @@ import com.ratskey.v2.ime.CursorTrackpad
 internal object TrackpadSelectionAudit {
     fun run(context: Context, recordDiagnostics: Boolean = false): String {
         val fixture = "abcd\nwxyz\n1234\n5678\nABCD"
+        var monitorCalls = 0
         val writes = mutableListOf<Pair<Int, Int>>()
         val editor = object : BaseInputConnection(View(context), true) {
             override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? = null
@@ -22,11 +23,17 @@ internal object TrackpadSelectionAudit {
                 selectionStart = 7
                 selectionEnd = 7
             }
-            override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean = false
-            override fun requestCursorUpdates(cursorUpdateMode: Int, cursorUpdateFilter: Int): Boolean = false
+            override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean {
+                monitorCalls++
+                return false
+            }
+            override fun requestCursorUpdates(cursorUpdateMode: Int, cursorUpdateFilter: Int): Boolean {
+                monitorCalls++
+                return false
+            }
         }
         var owner: InputConnection? = editor
-        val drag = CursorTrackpad({ owner }, { recordDiagnostics }) { anchor, target ->
+        val drag = CursorTrackpad({ owner }, { recordDiagnostics }, spatialEnabled = false) { anchor, target ->
             check(owner === editor)
             writes.add(anchor to target)
             true
@@ -51,6 +58,13 @@ internal object TrackpadSelectionAudit {
         owner = null
         check(!drag.edge(0, 1) && !drag.active && writes.size == count) { "Detached editor received edge write" }
         drag.end()
-        return "PASS vertical trackpad selection, bidirectional edge extension, retained anchor and detached editor guard"
+        check(monitorCalls == 0) { "Relative-only trackpad called optional cursor monitor" }
+        // A refused monitor request also must not trigger cancellation on end.
+        owner = editor
+        val spatial = CursorTrackpad({ owner }, spatialEnabled = true) { _, _ -> true }
+        check(spatial.begin())
+        spatial.end()
+        check(monitorCalls == if (android.os.Build.VERSION.SDK_INT >= 34) 1 else 0)
+        return "PASS vertical trackpad selection, bidirectional edge extension, retained anchor, detached editor guard and optional monitor isolation"
     }
 }

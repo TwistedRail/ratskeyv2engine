@@ -37,6 +37,7 @@ internal object DiagnosticsAudit {
         val trackpad = files.getValue("trackpad.csv")
         check(trackpad.contains("TRACKPAD_NO_CONNECTION,count,1,1,1"))
         check(trackpad.contains("TRACKPAD_BEGIN_OK,count,1,1,1"))
+        check(trackpad.contains("TRACKPAD_SPATIAL_BYPASSED,count,1,1,1"))
         check(trackpad.contains("TRACKPAD_EXTRACTED_AVAILABLE,count,1,1,1"))
         check(trackpad.contains("TRACKPAD_OWNER_CHANGED,count,1,1,1"))
         check(trackpad.contains("TRACKPAD_MOVE_OK,count,3,3,1"))
