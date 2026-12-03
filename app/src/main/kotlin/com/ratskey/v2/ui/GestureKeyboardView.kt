@@ -177,8 +177,13 @@ class GestureKeyboardView(
     private val finishedTrails = mutableListOf<FinishedTrail>()
     private var trailIndex = 0
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val trackpadGridPaint = Paint()
+    private val trackpadGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f // Physical pixel, independent of display density.
+    }
     private val trackpadGridClip = Path()
+    private val trackpadGridPath = Path()
+    private val trackpadGridCurve = TrackpadGridProjection.Curve()
     private val trackpadOverlay = RectF()
     private val labelMeasure = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fonts = FontRepository(context)
@@ -507,25 +512,44 @@ class GestureKeyboardView(
     private fun drawTrackpadGrid(canvas: Canvas, radius: Float) {
         val phase = trackpad.gridPhase(reducedTrailMotion())
         val spacing = (24 * density).coerceAtLeast(1f)
+        val halfWidth = trackpadOverlay.width() / 2f
+        val halfHeight = trackpadOverlay.height() / 2f
+        if (halfWidth <= 0f || halfHeight <= 0f) return
+        val cx = trackpadOverlay.centerX()
+        val cy = trackpadOverlay.centerY()
         trackpadGridClip.reset()
         trackpadGridClip.addRoundRect(trackpadOverlay, radius, radius, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(trackpadGridClip)
-        // Filled, pixel-aligned 1px strips avoid fuzzy/doubled strokes on high-DPI screens.
         trackpadGridPaint.color = theme.text
         trackpadGridPaint.alpha = (Color.alpha(theme.text) * .19f).toInt()
-        var x = trackpadOverlay.left + phase.x * spacing
-        while (x <= trackpadOverlay.right) {
-            val pixel = x.toInt().toFloat()
-            canvas.drawRect(pixel, trackpadOverlay.top, pixel + 1f, trackpadOverlay.bottom, trackpadGridPaint)
+        trackpadGridPath.rewind()
+        // Move the logical lattice before projection. Lines continue to enter
+        // at one edge and leave the other without moving the lens itself.
+        val curve = trackpadGridCurve
+        var x = TrackpadGridProjection.firstLine(halfWidth, spacing, phase.x)
+        while (x <= halfWidth) {
+            curve.set(x, halfWidth, halfHeight)
+            trackpadGridPath.moveTo(cx + curve.endFixed, cy - curve.endVariable)
+            trackpadGridPath.cubicTo(
+                cx + curve.controlFixed, cy - curve.controlVariable,
+                cx + curve.controlFixed, cy + curve.controlVariable,
+                cx + curve.endFixed, cy + curve.endVariable,
+            )
             x += spacing
         }
-        var y = trackpadOverlay.top + phase.y * spacing
-        while (y <= trackpadOverlay.bottom) {
-            val pixel = y.toInt().toFloat()
-            canvas.drawRect(trackpadOverlay.left, pixel, trackpadOverlay.right, pixel + 1f, trackpadGridPaint)
+        var y = TrackpadGridProjection.firstLine(halfHeight, spacing, phase.y)
+        while (y <= halfHeight) {
+            curve.set(y, halfHeight, halfWidth)
+            trackpadGridPath.moveTo(cx - curve.endVariable, cy + curve.endFixed)
+            trackpadGridPath.cubicTo(
+                cx - curve.controlVariable, cy + curve.controlFixed,
+                cx + curve.controlVariable, cy + curve.controlFixed,
+                cx + curve.endVariable, cy + curve.endFixed,
+            )
             y += spacing
         }
+        canvas.drawPath(trackpadGridPath, trackpadGridPaint)
         canvas.restore()
         if (phase.animating) postInvalidateOnAnimation()
     }
