@@ -1,6 +1,8 @@
 package com.ratskey.v2.ime
 
 import com.ratskey.v2.R
+import com.ratskey.v2.diagnostics.Diagnostics
+import com.ratskey.v2.diagnostics.DiagnosticMetric
 import com.ratskey.v2.ui.layoutLabel
 import com.ratskey.v2.ui.symbolSectionLabel
 
@@ -173,6 +175,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     override fun onCreate() {
         super.onCreate()
+        Diagnostics.record(DiagnosticMetric.SERVICE_CREATE)
         // RC1 stored an absolute height that could make the keyboard huge. Never migrate that
         // number into the cyclic size preference.
         if (prefs.contains(KeyboardHeightPolicy.LEGACY_DP_KEY))
@@ -291,6 +294,15 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
                 nextLayout == layoutOverride &&
                 session.resume(attribute, language)
         editorPolicy = nextPolicy
+        Diagnostics.record(when {
+            nextPolicy.password || attribute.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0 -> DiagnosticMetric.PRIVATE_START
+            nextPolicy.classless -> DiagnosticMetric.CLASSLESS_START
+            nextPolicy.address -> DiagnosticMetric.ADDRESS_START
+            nextPolicy.numeric || nextPolicy.phone -> DiagnosticMetric.NUMERIC_START
+            else -> DiagnosticMetric.NORMAL_START
+        })
+        if (restarting) Diagnostics.record(DiagnosticMetric.RESTART)
+        Diagnostics.record(if (resumed) DiagnosticMetric.RESUMED else DiagnosticMetric.FRESH_EDITOR)
         if (!resumed) beginHostEditor(attribute, next.language, nextLayout)
         renderLayout()
         renderStrip()
@@ -312,12 +324,14 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        Diagnostics.record(DiagnosticMetric.VIEW_START)
         if (::root.isInitialized && renderedLocaleTag != uiLocaleTag(createUiContext())) {
             setInputView(onCreateInputView())
         }
         // Some hosts reopen the view without a matching start-input callback. Only
         // establish a fresh session when Android reports a started, connected editor.
         if (currentInputStarted && currentInputConnection != null && !session.matchesEditor(info)) {
+            Diagnostics.record(DiagnosticMetric.VIEW_REBOUND)
             fieldPreferences = TypingPreferences.read(prefs)
             session.updateTypingPreferences(fieldPreferences, applyModeChange = false)
             editorPolicy = EditorPolicy.from(info, fieldPreferences.rawLiteralMode)
@@ -340,6 +354,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     override fun onWindowShown() {
         super.onWindowShown()
+        Diagnostics.record(DiagnosticMetric.WINDOW_SHOWN)
         refreshNavigationInsets()
     }
 
@@ -366,11 +381,13 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
     }
 
     override fun onFinishInput() {
+        Diagnostics.record(DiagnosticMetric.INPUT_FINISH)
         endHostEditor()
         super.onFinishInput()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        Diagnostics.record(DiagnosticMetric.VIEW_FINISH)
         dismissPopup()
         closePicker(updateHostLanguage = false)
         session.endTrackpad()
@@ -386,6 +403,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
     }
 
     override fun onDestroy() {
+        Diagnostics.record(DiagnosticMetric.SERVICE_DESTROY)
         destroyed = true
         prefs.unregisterOnSharedPreferenceChangeListener(feedbackListener)
         endHostEditor()
@@ -436,6 +454,8 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
             candidatesStart,
             candidatesEnd,
         )
+        if (!searching && !editorPolicy.password && currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0)
+            Diagnostics.record(DiagnosticMetric.SELECTION_ACK)
         session.updateSelection(
             oldSelStart,
             oldSelEnd,

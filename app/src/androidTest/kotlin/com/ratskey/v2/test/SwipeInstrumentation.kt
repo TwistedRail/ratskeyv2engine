@@ -43,6 +43,7 @@ class SwipeInstrumentation : Instrumentation() {
     private var galleryAuditOnly = false
     private var settingsAppearanceAuditOnly = false
     private var trackpadAuditOnly = false
+    private var diagnosticAuditOnly = false
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -66,6 +67,7 @@ class SwipeInstrumentation : Instrumentation() {
         galleryAuditOnly = arguments?.getString("galleryAuditOnly") == "true"
         settingsAppearanceAuditOnly = arguments?.getString("settingsAppearanceAuditOnly") == "true"
         trackpadAuditOnly = arguments?.getString("trackpadAuditOnly") == "true"
+        diagnosticAuditOnly = arguments?.getString("diagnosticAuditOnly") == "true"
         start()
     }
 
@@ -82,6 +84,11 @@ class SwipeInstrumentation : Instrumentation() {
 
     override fun onStart() {
         try {
+            if (diagnosticAuditOnly) {
+                runOnMainSync { report.appendLine(DiagnosticsAudit.run(targetContext)) }
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\n$report") })
+                return
+            }
             if (trackpadAuditOnly) {
                 runOnMainSync { report.appendLine(TrackpadSelectionAudit.run(targetContext)) }
                 finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\n$report") })

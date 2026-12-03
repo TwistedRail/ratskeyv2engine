@@ -393,4 +393,15 @@
     <string name="theme_gradient_preview">"معاينة التدرج"</string>
     <string name="theme_profile_saved">"تم حفظ السمة"</string>
     <string name="theme_profile_applied">"تم تطبيق السمة"</string>
+    <string name="diag_title">التشخيص الخاص</string>
+    <string name="diag_description">ابدأ جلسة تشخيص صريحة ثم استخدم لوحة المفاتيح وأوقفها وصدّر الملخصات. يتوقف التسجيل بعد 30 دقيقة أو إغلاق العملية. لا تُجمع النصوص أو كلمات المرور أو هويات التطبيقات أو أحداث الكتابة الفردية أو محتوى الحافظة. بدء جلسة جديدة يستبدل الملخص السابق.</string>
+    <string name="diag_start">بدء جلسة جديدة</string>
+    <string name="diag_stop">إيقاف التسجيل</string>
+    <string name="diag_export">تصدير ملخص ZIP</string>
+    <string name="diag_active">تسجيل المقاييس المجمعة</string>
+    <string name="diag_stopped">توقف التسجيل — الملخص متاح</string>
+    <string name="diag_idle">لا يوجد تسجيل</string>
+    <string name="diag_empty">ابدأ جلسة أولاً</string>
+    <string name="diag_exported">تم تصدير الملخص</string>
+    <string name="diag_export_failed">تعذر التصدير؛ حاول مرة أخرى</string>
 </resources>

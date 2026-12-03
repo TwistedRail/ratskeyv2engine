@@ -394,4 +394,15 @@
     <string name="theme_gradient_preview">"Gradient preview"</string>
     <string name="theme_profile_saved">"Profile saved"</string>
     <string name="theme_profile_applied">"Theme applied"</string>
+    <string name="diag_title">Private diagnostics</string>
+    <string name="diag_description">Start an explicit capture, use the keyboard, then stop and export four aggregate CSV summaries. Recording stops after 30 minutes or process death. No characters, passwords, app identifiers, individual typing events or clipboard contents are collected. Starting replaces the previous summary.</string>
+    <string name="diag_start">Start new capture</string>
+    <string name="diag_stop">Stop capture</string>
+    <string name="diag_export">Export summary ZIP</string>
+    <string name="diag_active">Recording aggregate metrics</string>
+    <string name="diag_stopped">Capture stopped — summary available</string>
+    <string name="diag_idle">Not recording</string>
+    <string name="diag_empty">Start a capture first</string>
+    <string name="diag_exported">Diagnostics summary exported</string>
+    <string name="diag_export_failed">Export failed; retry using Export summary ZIP</string>
 </resources>

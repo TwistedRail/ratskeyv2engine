@@ -1,6 +1,9 @@
 package com.ratskey.v2.ui.settings.system
 
 import android.app.Activity
+import android.content.Intent
+import com.ratskey.v2.BuildConfig
+import com.ratskey.v2.diagnostics.DiagnosticsActivity
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.ratskey.v2.R
@@ -37,6 +40,12 @@ internal class SystemSettingsPage(
         chrome.addRow(privacy, button(label(R.string.settings_manage_learned_rankings)) {
             activity.startActivity(SettingsCategoryActivity.intent(activity, SettingsCategoryActivity.Category.TYPING))
         })
+        if (BuildConfig.PRIVATE_DIAGNOSTICS) {
+            val diagnostics = chrome.card(body)
+            chrome.addRow(diagnostics, button(label(R.string.diag_title)) {
+                activity.startActivity(Intent(activity, DiagnosticsActivity::class.java))
+            })
+        }
         status.refresh()
     }
 

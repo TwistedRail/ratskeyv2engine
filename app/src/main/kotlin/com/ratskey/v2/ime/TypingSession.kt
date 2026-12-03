@@ -1,5 +1,7 @@
 package com.ratskey.v2.ime
 
+import com.ratskey.v2.diagnostics.Diagnostics
+import com.ratskey.v2.diagnostics.DiagnosticMetric
 import android.view.KeyEvent
 import android.os.Build
 import android.view.inputmethod.EditorInfo
@@ -95,10 +97,25 @@ class TypingSession(
         return true
     }
 
-    private inline fun remoteAccepted(operation: () -> Boolean): Boolean =
-        try { operation() } catch (_: RuntimeException) { false }
+    // Only aggregate outcomes and durations; never record an operation's arguments or private editor events.
+    private val diagnosticEligible: Boolean
+        get() = hostSession && !policy.password && editorOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+
+    private inline fun remoteAccepted(operation: () -> Boolean): Boolean {
+        val start = Diagnostics.timer(diagnosticEligible)
+        val accepted = try { operation() } catch (_: RuntimeException) {
+            if (start != 0L) Diagnostics.record(DiagnosticMetric.IPC_EXCEPTION)
+            false
+        }
+        if (start != 0L) {
+            Diagnostics.record(if (accepted) DiagnosticMetric.ACCEPTED else DiagnosticMetric.REJECTED)
+            Diagnostics.elapsed(DiagnosticMetric.IPC_DURATION, start)
+        }
+        return accepted
+    }
 
     private fun uncertainComposition() {
+        if (diagnosticEligible) Diagnostics.record(DiagnosticMetric.UNCERTAIN_COMPOSITION)
         compositionUncertain = true
         selection.acceptUnknownUpdate()
         clearLocal()
@@ -436,7 +453,17 @@ class TypingSession(
         result: (RecognitionResult?) -> Unit,
     ) {
         val engine = language?.let(cache::ready)
-        result(if (engine == null) null else runCatching { operation(engine) }.getOrNull())
+        val start = Diagnostics.timer(diagnosticEligible)
+        val recognized = if (engine == null) null else runCatching { operation(engine) }.getOrNull()
+        if (start != 0L) {
+            Diagnostics.record(when {
+                engine == null -> DiagnosticMetric.RECOGNITION_UNAVAILABLE
+                recognized == null -> DiagnosticMetric.RECOGNITION_FAILURE
+                else -> DiagnosticMetric.RECOGNITION_READY
+            })
+            Diagnostics.elapsed(DiagnosticMetric.RECOGNITION_DURATION, start)
+        }
+        result(recognized)
     }
 
     fun batch(batch: TouchBatch) {

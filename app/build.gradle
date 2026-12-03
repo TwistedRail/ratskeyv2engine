@@ -18,9 +18,22 @@ android {
         versionName '0.4.0-rc8'
         testInstrumentationRunner 'com.ratskey.v2.test.SwipeInstrumentation'
     }
+    buildFeatures { buildConfig true }
+    testBuildType "diagnostic"
     buildTypes {
         debug {
             applicationIdSuffix ".debug"
+            buildConfigField "boolean", "PRIVATE_DIAGNOSTICS", "false"
+        }
+        release {
+            buildConfigField "boolean", "PRIVATE_DIAGNOSTICS", "false"
+        }
+        diagnostic {
+            initWith debug
+            applicationIdSuffix ".diagnostic"
+            versionNameSuffix "-diagnostic"
+            matchingFallbacks = ["debug"]
+            buildConfigField "boolean", "PRIVATE_DIAGNOSTICS", "true"
         }
     }
     compileOptions {
