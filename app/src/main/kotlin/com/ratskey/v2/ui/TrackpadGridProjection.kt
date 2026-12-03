@@ -1,38 +1,29 @@
 package com.ratskey.v2.ui
 
 import kotlin.math.floor
+import kotlin.math.sqrt
 
 /**
- * Outward radial distortion in overlay-relative coordinates. Near the center,
- * spacing is unchanged; further out, each cell stretches and the lines bow.
+ * Convex radial projection: central cells are nearly square and peripheral
+ * cells are compressed, as if a lattice were wrapped over a bulging globe.
  * This is purely visual: it does not participate in cursor hit testing.
  */
 internal object TrackpadGridProjection {
-    private const val CURVATURE = .18f
+    private const val CURVATURE = .30f
 
-    // Reused by the renderer; these are the four distinct coordinates of a
-    // symmetric cubic Bezier, evaluated exactly from the radial projection.
-    class Curve {
-        var endFixed = 0f
-            private set
-        var endVariable = 0f
-            private set
-        var controlFixed = 0f
-            private set
-        var controlVariable = 0f
-            private set
+    // The projected corners of this larger source domain extend beyond the
+    // overlay, so clipping never leaves gaps even when the lattice scrolls.
+    const val SOURCE_EXTENT = 1.8f
+    const val CURVE_SEGMENTS = 8
 
-        fun set(fixed: Float, halfFixed: Float, halfVariable: Float) {
-            val normalized = fixed / halfFixed
-            val base = 1f + CURVATURE * normalized * normalized
-            endFixed = fixed * (base + CURVATURE)
-            endVariable = halfVariable * (base + CURVATURE)
-            controlFixed = fixed * (base - CURVATURE / 3f)
-            controlVariable = halfVariable * (base / 3f - CURVATURE)
-        }
-    }
+    fun scale(fixed: Float, variable: Float): Float =
+        1f / sqrt(1f + CURVATURE * (fixed * fixed + variable * variable))
 
-    /** First logical line, with a centered origin and seamless wrapping by one cell. */
+    /** Derivative with respect to the variable's normalized coordinate. */
+    fun scaleSlope(variable: Float, scale: Float): Float =
+        -CURVATURE * variable * scale * scale * scale
+
+    /** Center a square at rest; shifting by a complete cell gives the same lattice. */
     fun firstLine(halfExtent: Float, spacing: Float, phase: Float): Float =
-        (phase - floor(halfExtent / spacing + phase)) * spacing
+        (phase + .5f - floor(halfExtent / spacing + phase + .5f)) * spacing
 }

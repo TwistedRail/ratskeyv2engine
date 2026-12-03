@@ -5,43 +5,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrackpadGridProjectionTest {
-    private fun midpoint(fixed: Float, halfExtent: Float): Float {
-        val curve = TrackpadGridProjection.Curve()
-        curve.set(fixed, halfExtent, 100f)
-        return .25f * curve.endFixed + .75f * curve.controlFixed
+    private fun project(fixed: Float, variable: Float = 0f) =
+        fixed * TrackpadGridProjection.scale(fixed, variable)
+
+    @Test fun centralCellsAreLargestAndPeripheralCellsShrink() {
+        assertEquals(0f, project(0f), .0001f)
+        val centerSpacing = project(.1f) - project(-.1f)
+        val nearEdgeSpacing = project(1.1f) - project(.9f)
+        assertEquals(.2f, centerSpacing, .001f)
+        assertTrue(nearEdgeSpacing in 0f..(centerSpacing * .75f))
+        assertEquals(-project(1f), project(-1f), .0001f)
     }
 
-    @Test fun centerStaysSquareWhileCellsExpandTowardEdges() {
-        assertEquals(0f, midpoint(0f, 200f), .0001f)
-        val centerSpacing = midpoint(20f, 200f)
-        val nearEdgeSpacing = midpoint(160f, 200f) - midpoint(140f, 200f)
-        assertEquals(20f, centerSpacing, .1f)
-        assertTrue(nearEdgeSpacing > centerSpacing * 1.2f)
-        assertEquals(-midpoint(160f, 200f), midpoint(-160f, 200f), .0001f)
+    @Test fun linesBulgeAtCenterAndCoverAllFourCorners() {
+        assertTrue(project(.8f, 1f) < project(.8f))
+        assertTrue(project(-.8f, 1f) > project(-.8f))
+        val extent = TrackpadGridProjection.SOURCE_EXTENT
+        assertTrue(project(extent, extent) > 1f)
+        // The radial map does not fold back over itself, even outside the clip.
+        for (i in 0..18) {
+            val t = i / 10f
+            val scale = TrackpadGridProjection.scale(extent, t)
+            assertTrue(scale + t * TrackpadGridProjection.scaleSlope(t, scale) > 0f)
+        }
     }
 
-    @Test fun radialLinesBowOutwardAndSpanTheClippedOverlay() {
-        val curve = TrackpadGridProjection.Curve()
-        curve.set(80f, 200f, 100f)
-        assertTrue(curve.endFixed > midpoint(80f, 200f))
-        assertTrue(curve.endVariable > 100f)
-        assertTrue(curve.controlVariable > 0f)
-        curve.set(-80f, 200f, 100f)
-        assertTrue(curve.endFixed < midpoint(-80f, 200f))
-        curve.set(0f, 200f, 100f)
-        assertEquals(0f, curve.endFixed, 0f)
-        assertEquals(0f, curve.controlFixed, 0f)
-    }
-
-    @Test fun phaseWrapKeepsExactlyTheSameLattice() {
+    @Test fun phaseWrapKeepsExactlyTheSameLatticeWithACenteredSquare() {
         for (half in listOf(97f, 200f, 301f)) {
-            assertEquals(
-                TrackpadGridProjection.firstLine(half, 24f, 0f),
-                TrackpadGridProjection.firstLine(half, 24f, 1f),
-                .0001f,
-            )
-            val first = TrackpadGridProjection.firstLine(half, 24f, .38f)
-            assertTrue(first >= -half && first < -half + 24f)
+            val first = TrackpadGridProjection.firstLine(half, 24f, 0f)
+            assertEquals(first, TrackpadGridProjection.firstLine(half, 24f, 1f), .0001f)
+            assertEquals(12f, ((first % 24f) + 24f) % 24f, .0001f)
+            val shifted = TrackpadGridProjection.firstLine(half, 24f, .38f)
+            assertTrue(shifted >= -half && shifted < -half + 24f)
         }
     }
 }

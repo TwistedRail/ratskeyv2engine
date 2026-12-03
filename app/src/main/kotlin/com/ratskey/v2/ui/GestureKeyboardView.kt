@@ -183,7 +183,6 @@ class GestureKeyboardView(
     }
     private val trackpadGridClip = Path()
     private val trackpadGridPath = Path()
-    private val trackpadGridCurve = TrackpadGridProjection.Curve()
     private val trackpadOverlay = RectF()
     private val labelMeasure = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fonts = FontRepository(context)
@@ -526,32 +525,53 @@ class GestureKeyboardView(
         trackpadGridPath.rewind()
         // Move the logical lattice before projection. Lines continue to enter
         // at one edge and leave the other without moving the lens itself.
-        val curve = trackpadGridCurve
-        var x = TrackpadGridProjection.firstLine(halfWidth, spacing, phase.x)
-        while (x <= halfWidth) {
-            curve.set(x, halfWidth, halfHeight)
-            trackpadGridPath.moveTo(cx + curve.endFixed, cy - curve.endVariable)
-            trackpadGridPath.cubicTo(
-                cx + curve.controlFixed, cy - curve.controlVariable,
-                cx + curve.controlFixed, cy + curve.controlVariable,
-                cx + curve.endFixed, cy + curve.endVariable,
-            )
+        val sourceWidth = halfWidth * TrackpadGridProjection.SOURCE_EXTENT
+        val sourceHeight = halfHeight * TrackpadGridProjection.SOURCE_EXTENT
+        var x = TrackpadGridProjection.firstLine(sourceWidth, spacing, phase.x)
+        while (x <= sourceWidth) {
+            appendTrackpadGridLine(x, halfWidth, halfHeight, cx, cy, vertical = true)
             x += spacing
         }
-        var y = TrackpadGridProjection.firstLine(halfHeight, spacing, phase.y)
-        while (y <= halfHeight) {
-            curve.set(y, halfHeight, halfWidth)
-            trackpadGridPath.moveTo(cx - curve.endVariable, cy + curve.endFixed)
-            trackpadGridPath.cubicTo(
-                cx - curve.controlVariable, cy + curve.controlFixed,
-                cx + curve.controlVariable, cy + curve.controlFixed,
-                cx + curve.endVariable, cy + curve.endFixed,
-            )
+        var y = TrackpadGridProjection.firstLine(sourceHeight, spacing, phase.y)
+        while (y <= sourceHeight) {
+            appendTrackpadGridLine(y, halfHeight, halfWidth, cx, cy, vertical = false)
             y += spacing
         }
         canvas.drawPath(trackpadGridPath, trackpadGridPaint)
         canvas.restore()
         if (phase.animating) postInvalidateOnAnimation()
+    }
+
+    /** Smooth piecewise cubics using the projected positions and their tangents. */
+    private fun appendTrackpadGridLine(
+        fixed: Float, halfFixed: Float, halfVariable: Float, cx: Float, cy: Float, vertical: Boolean,
+    ) {
+        val normalized = fixed / halfFixed
+        val extent = TrackpadGridProjection.SOURCE_EXTENT
+        val step = 2f * extent / TrackpadGridProjection.CURVE_SEGMENTS
+        var t = -extent
+        var scale = TrackpadGridProjection.scale(normalized, t)
+        var slope = TrackpadGridProjection.scaleSlope(t, scale)
+        var a = fixed * scale
+        var b = halfVariable * t * scale
+        if (vertical) trackpadGridPath.moveTo(cx + a, cy + b)
+        else trackpadGridPath.moveTo(cx + b, cy + a)
+        // Cubic Hermite interpolation gives continuous tangents without a
+        // dense per-frame mesh or allocations while the grid animates.
+        val tangentStep = step / 3f
+        repeat(TrackpadGridProjection.CURVE_SEGMENTS) {
+            val a1 = a + fixed * slope * tangentStep
+            val b1 = b + halfVariable * (scale + t * slope) * tangentStep
+            t += step
+            scale = TrackpadGridProjection.scale(normalized, t)
+            slope = TrackpadGridProjection.scaleSlope(t, scale)
+            a = fixed * scale
+            b = halfVariable * t * scale
+            val a2 = a - fixed * slope * tangentStep
+            val b2 = b - halfVariable * (scale + t * slope) * tangentStep
+            if (vertical) trackpadGridPath.cubicTo(cx + a1, cy + b1, cx + a2, cy + b2, cx + a, cy + b)
+            else trackpadGridPath.cubicTo(cx + b1, cy + a1, cx + b2, cy + a2, cx + b, cy + a)
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
