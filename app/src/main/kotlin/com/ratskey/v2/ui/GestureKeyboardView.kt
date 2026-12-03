@@ -179,7 +179,7 @@ class GestureKeyboardView(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val trackpadGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1f // Physical pixel, independent of display density.
+        strokeWidth = 2f // Physical pixels, independent of display density.
     }
     private val trackpadGridClip = Path()
     private val trackpadGridPath = Path()
