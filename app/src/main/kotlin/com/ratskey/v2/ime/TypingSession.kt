@@ -56,7 +56,7 @@ class TypingSession(
         observer.candidates(words, offer)
     }
     private val trackpad =
-        CursorTrackpad(::activeConnection) { start, end ->
+        CursorTrackpad(::activeConnection, { diagnosticEligible }) { start, end ->
             val editor = writableConnection() ?: return@CursorTrackpad false
             val accepted = remoteAccepted { editor.setSelection(start, end) } && activeConnection() === editor
             if (accepted) selection.expectTrackpadSelection(start, end)
@@ -1129,21 +1129,47 @@ class TypingSession(
     }
 
     fun beginTrackpad(): Boolean {
-        if (!readyForEdit()) return false
-        if (!typingPreferences.gestureAllowed(FieldGesture.TRACKPAD, policy)) return false
+        trackpadDiagnostic(DiagnosticMetric.TRACKPAD_BEGIN_REQUEST)
+        if (diagnosticEligible) Diagnostics.checkpointNow()
+        if (!readyForEdit()) {
+            trackpadDiagnostic(DiagnosticMetric.TRACKPAD_NOT_READY)
+            return false
+        }
+        if (!typingPreferences.gestureAllowed(FieldGesture.TRACKPAD, policy)) {
+            trackpadDiagnostic(DiagnosticMetric.TRACKPAD_POLICY_DENIED)
+            return false
+        }
         finishWord()
-        return writableConnection() != null && trackpad.begin()
+        if (writableConnection() == null) {
+            trackpadDiagnostic(DiagnosticMetric.TRACKPAD_NOT_WRITABLE)
+            return false
+        }
+        return trackpad.begin()
     }
 
-    fun moveTrackpad(dx: Float, dy: Float, density: Float) =
-        hasEditor() && trackpad.move(dx, dy, density)
+    private fun trackpadDiagnostic(metric: DiagnosticMetric) {
+        if (diagnosticEligible) Diagnostics.record(metric)
+    }
+
+    fun moveTrackpad(dx: Float, dy: Float, density: Float): Boolean {
+        if (!hasEditor()) {
+            trackpadDiagnostic(DiagnosticMetric.TRACKPAD_OWNER_CHANGED)
+            return false
+        }
+        return trackpad.move(dx, dy, density)
+    }
 
     fun selectTrackpad(active: Boolean) {
         if (hasEditor()) trackpad.selectMode(active)
     }
 
-    fun edgeTrackpad(horizontal: Int, vertical: Int) =
-        hasEditor() && trackpad.edge(horizontal, vertical)
+    fun edgeTrackpad(horizontal: Int, vertical: Int): Boolean {
+        if (!hasEditor()) {
+            trackpadDiagnostic(DiagnosticMetric.TRACKPAD_OWNER_CHANGED)
+            return false
+        }
+        return trackpad.edge(horizontal, vertical)
+    }
 
     val trackpadActive: Boolean
         get() = trackpad.active

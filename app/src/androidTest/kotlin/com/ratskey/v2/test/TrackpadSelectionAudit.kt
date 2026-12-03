@@ -11,7 +11,7 @@ import com.ratskey.v2.ime.CursorTrackpad
 
 /** Exercises directional range updates with a detached, deterministic editor. */
 internal object TrackpadSelectionAudit {
-    fun run(context: Context): String {
+    fun run(context: Context, recordDiagnostics: Boolean = false): String {
         val fixture = "abcd\nwxyz\n1234\n5678\nABCD"
         val writes = mutableListOf<Pair<Int, Int>>()
         val editor = object : BaseInputConnection(View(context), true) {
@@ -26,7 +26,7 @@ internal object TrackpadSelectionAudit {
             override fun requestCursorUpdates(cursorUpdateMode: Int, cursorUpdateFilter: Int): Boolean = false
         }
         var owner: InputConnection? = editor
-        val drag = CursorTrackpad({ owner }) { anchor, target ->
+        val drag = CursorTrackpad({ owner }, { recordDiagnostics }) { anchor, target ->
             check(owner === editor)
             writes.add(anchor to target)
             true

@@ -13,6 +13,23 @@ internal enum class DiagnosticMetric(val domain: String, val unit: String = "cou
     ACCEPTED("editor"), REJECTED("editor"), IPC_EXCEPTION("editor"),
     IPC_DURATION("editor", "microseconds"), UNCERTAIN_COMPOSITION("editor"),
     HEAP_USED("runtime", "bytes"), HEAP_LIMIT("runtime", "bytes"),
+    TRACKPAD_HOLD_ALLOWED("trackpad"), TRACKPAD_HOLD_DENIED("trackpad"),
+    TRACKPAD_BEGIN_REQUEST("trackpad"), TRACKPAD_NOT_READY("trackpad"),
+    TRACKPAD_POLICY_DENIED("trackpad"), TRACKPAD_NOT_WRITABLE("trackpad"),
+    TRACKPAD_NO_CONNECTION("trackpad"), TRACKPAD_SNAPSHOT_EXCEPTION("trackpad"),
+    TRACKPAD_SNAPSHOT_UNAVAILABLE("trackpad"), TRACKPAD_SURROUNDING_AVAILABLE("trackpad"),
+    TRACKPAD_SURROUNDING_UNAVAILABLE("trackpad"), TRACKPAD_EXTRACTED_AVAILABLE("trackpad"),
+    TRACKPAD_EXTRACTED_UNAVAILABLE("trackpad"), TRACKPAD_OWNER_CHANGED("trackpad"),
+    TRACKPAD_BEGIN_OK("trackpad"), TRACKPAD_BOUNDS_REQUEST_REJECTED("trackpad"),
+    TRACKPAD_BOUNDS_REQUEST_EXCEPTION("trackpad"), TRACKPAD_SPATIAL_READY("trackpad"),
+    TRACKPAD_SPATIAL_UNAVAILABLE("trackpad"), TRACKPAD_MOVE_INACTIVE("trackpad"),
+    TRACKPAD_EDGE_INACTIVE("trackpad"), TRACKPAD_MOVE_OK("trackpad"),
+    TRACKPAD_MOVE_NO_CHANGE("trackpad"), TRACKPAD_SELECTION_REJECTED("trackpad"),
+    TRACKPAD_EDGE_OK("trackpad"), TRACKPAD_EDGE_NO_CHANGE("trackpad"),
+    TRACKPAD_SELECT_ON("trackpad"), TRACKPAD_SELECT_OFF("trackpad"), TRACKPAD_END("trackpad"),
+    TRACKPAD_BOUNDS_REQUEST_BEGIN("trackpad"), TRACKPAD_BOUNDS_CALLBACK_BEGIN("trackpad"),
+    TRACKPAD_BOUNDS_CALLBACK_COMPLETE("trackpad"),
+    TRACKPAD_GRID_DRAW_BEGIN("trackpad"), TRACKPAD_GRID_DRAW_COMPLETE("trackpad"), TRACKPAD_GRID_BYPASSED("trackpad"),
 }
 
 /** Bounded aggregates, not a chronological record of interactions. */
@@ -38,7 +55,7 @@ internal class DiagnosticStats {
     }
 
     companion object {
-        val domains = listOf("lifecycle", "recognition", "editor", "runtime")
+        val domains = listOf("lifecycle", "recognition", "editor", "runtime", "trackpad")
         private const val MAX_VALUE = 1_000_000_000_000L
         private const val MAX_COUNT = 1_000_000L
     }

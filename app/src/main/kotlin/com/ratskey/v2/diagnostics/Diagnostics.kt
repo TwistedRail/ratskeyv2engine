@@ -54,6 +54,21 @@ internal object Diagnostics {
         if (active) stats?.add(metric, amount)
     }
 
+    /** Save the current aggregates at the activation boundary, before possible UI stalls. */
+    @Synchronized
+    fun checkpointNow() {
+        if (active) persist()
+    }
+
+    private const val GRID_KEY = "diagnostic_show_grid"
+    fun showGrid(owner: Context): Boolean = !BuildConfig.PRIVATE_DIAGNOSTICS ||
+        owner.getSharedPreferences(STORE, Context.MODE_PRIVATE).getBoolean(GRID_KEY, true)
+
+    fun setShowGrid(owner: Context, enabled: Boolean) {
+        if (BuildConfig.PRIVATE_DIAGNOSTICS)
+            owner.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().putBoolean(GRID_KEY, enabled).apply()
+    }
+
     fun timer(eligible: Boolean): Long =
         if (eligible && active) SystemClock.elapsedRealtimeNanos() else 0L
 

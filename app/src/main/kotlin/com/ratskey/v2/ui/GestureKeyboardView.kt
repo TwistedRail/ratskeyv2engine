@@ -77,6 +77,10 @@ class GestureKeyboardView(
 
         fun onTrackpadStart(): Boolean = false
 
+        fun showTrackpadGrid(): Boolean = true
+
+        fun onTrackpadFirstGridFrame(begin: Boolean, enabled: Boolean) {}
+
         fun onTrackpadMove(dx: Float, dy: Float): Boolean = false
 
         fun onTrackpadSelect(active: Boolean) {}
@@ -498,6 +502,8 @@ class GestureKeyboardView(
         return KeyText(TextVisual(text, labelMeasure.textSize, baseline, face), hint)
     }
 
+    private var diagnosticGridFrameSeen = false
+
     private fun drawTrackpadGrid(canvas: Canvas, radius: Float) {
         val phase = trackpad.gridPhase(reducedTrailMotion())
         val spacing = (24 * density).coerceAtLeast(1f)
@@ -540,7 +546,13 @@ class GestureKeyboardView(
             val radius = NativeUiTokens.trackpadOverlayCornerDp * density
             trackpadOverlay.set(inset, inset, width - inset, height - inset)
             canvas.drawRoundRect(trackpadOverlay, radius, radius, paint)
-            drawTrackpadGrid(canvas, radius)
+            val showGrid = events.showTrackpadGrid()
+            val firstFrame = !diagnosticGridFrameSeen
+            if (firstFrame) {
+                diagnosticGridFrameSeen = true
+                events.onTrackpadFirstGridFrame(true, showGrid)
+            }
+            if (showGrid) drawTrackpadGrid(canvas, radius)
             paint.color = theme.text
             paint.textAlign = Paint.Align.CENTER
             paint.typeface = Typeface.DEFAULT
@@ -551,6 +563,7 @@ class GestureKeyboardView(
                 height / 2f - (paint.ascent() + paint.descent()) / 2,
                 paint,
             )
+            if (firstFrame) events.onTrackpadFirstGridFrame(false, showGrid)
             return
         }
         val focusedKey = if (virtualKeysDelegate.isInitialized()) virtualKeys.focusedKey else null
@@ -747,6 +760,7 @@ class GestureKeyboardView(
                         android.os.SystemClock.uptimeMillis(),
                     )
                 ) {
+                    diagnosticGridFrameSeen = false
                     active.clear()
                     taps.clear()
                     finishedTrails.clear()

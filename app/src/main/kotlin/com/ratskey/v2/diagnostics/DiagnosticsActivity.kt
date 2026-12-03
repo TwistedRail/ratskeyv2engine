@@ -51,6 +51,10 @@ internal class DiagnosticsActivity : Activity() {
                     .putExtra(Intent.EXTRA_TITLE, "RatsKey-Diagnostics-${BuildConfig.VERSION_NAME}.zip"), EXPORT)
             }
         })
+        chrome.addRow(card, chrome.toggle(getString(R.string.diag_show_grid), Diagnostics.showGrid(this)) {
+            Diagnostics.setShowGrid(this, it)
+        })
+        root.addView(chrome.text(getString(R.string.diag_grid_note), 13f, muted = true))
         root.addView(chrome.button(getString(R.string.action_back)) { finish() },
             LinearLayout.LayoutParams(-1, -2))
         setContentView(ScrollView(this).apply { addView(root) })

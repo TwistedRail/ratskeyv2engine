@@ -404,4 +404,6 @@
     <string name="diag_empty">ابدأ جلسة أولاً</string>
     <string name="diag_exported">تم تصدير الملخص</string>
     <string name="diag_export_failed">تعذر التصدير؛ حاول مرة أخرى</string>
+    <string name="diag_show_grid">عرض شبكة لوحة التتبع (للمقارنة)</string>
+    <string name="diag_grid_note">أوقف هذا الخيار لمقارنة التتبع بدون رسم الشبكة. تبقى حركة المؤشر والتحديد دون تغيير.</string>
 </resources>

@@ -588,7 +588,14 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     override fun resizeGestureEnabled() = (searching || editorPolicy.editingGestures) && symbols == 0
 
-    override fun trackpadGestureEnabled() = fieldGesture(FieldGesture.TRACKPAD)
+    override fun trackpadGestureEnabled(): Boolean {
+        val allowed = fieldGesture(FieldGesture.TRACKPAD)
+        if (diagnosticTrackpadEligible()) {
+            Diagnostics.record(if (allowed) DiagnosticMetric.TRACKPAD_HOLD_ALLOWED else DiagnosticMetric.TRACKPAD_HOLD_DENIED)
+            Diagnostics.checkpointNow()
+        }
+        return allowed
+    }
 
     override fun punctuationLabel(value: Char): Char =
         if (language.code == "ar")
@@ -615,7 +622,26 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
         return true
     }
 
-    override fun onTrackpadStart() = activeSession?.beginTrackpad() ?: false
+    override fun onTrackpadStart(): Boolean {
+        val accepted = activeSession?.beginTrackpad() ?: false
+        if (diagnosticTrackpadEligible()) Diagnostics.checkpointNow()
+        return accepted
+    }
+
+    private fun diagnosticTrackpadEligible(): Boolean = !searching && !editorPolicy.password &&
+        currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
+
+    override fun showTrackpadGrid() = Diagnostics.showGrid(this)
+
+    override fun onTrackpadFirstGridFrame(begin: Boolean, enabled: Boolean) {
+        if (!diagnosticTrackpadEligible()) return
+        Diagnostics.record(when {
+            begin && !enabled -> DiagnosticMetric.TRACKPAD_GRID_BYPASSED
+            begin -> DiagnosticMetric.TRACKPAD_GRID_DRAW_BEGIN
+            else -> DiagnosticMetric.TRACKPAD_GRID_DRAW_COMPLETE
+        })
+        Diagnostics.checkpointNow()
+    }
 
     override fun onTrackpadMove(dx: Float, dy: Float) =
         activeSession?.moveTrackpad(dx, dy, resources.displayMetrics.density) ?: false

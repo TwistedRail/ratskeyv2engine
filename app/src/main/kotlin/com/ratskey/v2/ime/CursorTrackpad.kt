@@ -1,5 +1,7 @@
 package com.ratskey.v2.ime
 
+import com.ratskey.v2.diagnostics.Diagnostics
+import com.ratskey.v2.diagnostics.DiagnosticMetric
 import android.annotation.TargetApi
 import android.graphics.Matrix
 import android.graphics.RectF
@@ -19,6 +21,7 @@ import kotlin.math.abs
  */
 internal class CursorTrackpad(
     private val connection: () -> InputConnection?,
+    private val diagnosticEligible: () -> Boolean = { false },
     private val select: (Int, Int) -> Boolean,
 ) {
     private var buffer: TrackpadBuffer? = null
@@ -36,18 +39,42 @@ internal class CursorTrackpad(
     private var remainderY = 0f
     private val executor = Executor { Handler(Looper.getMainLooper()).post(it) }
 
+    private fun metric(value: DiagnosticMetric) {
+        if (diagnosticEligible()) Diagnostics.record(value)
+    }
+
+    private fun checkpointMetric(value: DiagnosticMetric) {
+        if (diagnosticEligible()) {
+            Diagnostics.record(value)
+            Diagnostics.checkpointNow()
+        }
+    }
+
     fun begin(): Boolean {
         end()
-        val current = connection() ?: return false
-        val snapshot = try { snapshot(current) } catch (_: RuntimeException) { null } ?: return false
-        if (connection() !== current) return false
+        val current = connection() ?: run {
+            metric(DiagnosticMetric.TRACKPAD_NO_CONNECTION)
+            return false
+        }
+        val snapshot = try { snapshot(current) } catch (_: RuntimeException) {
+            metric(DiagnosticMetric.TRACKPAD_SNAPSHOT_EXCEPTION)
+            null
+        } ?: run {
+            metric(DiagnosticMetric.TRACKPAD_SNAPSHOT_UNAVAILABLE)
+            return false
+        }
+        if (connection() !== current) {
+            metric(DiagnosticMetric.TRACKPAD_OWNER_CHANGED)
+            return false
+        }
         buffer = snapshot
         editor = current
         if (Build.VERSION.SDK_INT >= 34) {
             // Bounds are an optional optimization; an unsupported remote query must
             // not cancel the bounded relative-motion fallback.
-            try { requestAnchor(current) } catch (_: RuntimeException) { }
+            try { requestAnchor(current) } catch (_: RuntimeException) { metric(DiagnosticMetric.TRACKPAD_BOUNDS_REQUEST_EXCEPTION) }
         }
+        metric(DiagnosticMetric.TRACKPAD_BEGIN_OK)
         return true
     }
 
@@ -59,12 +86,14 @@ internal class CursorTrackpad(
                     surrounding.offset >= 0 &&
                     surrounding.selectionEnd in 0..surrounding.text.length
             ) {
+                metric(DiagnosticMetric.TRACKPAD_SURROUNDING_AVAILABLE)
                 return TrackpadBuffer(
                     surrounding.text.toString(),
                     surrounding.offset,
                     surrounding.offset + surrounding.selectionEnd,
                 )
             }
+            metric(DiagnosticMetric.TRACKPAD_SURROUNDING_UNAVAILABLE)
         }
         val extracted =
             editor.getExtractedText(
@@ -73,9 +102,16 @@ internal class CursorTrackpad(
                     hintMaxLines = 128
                 },
                 0,
-            ) ?: return null
-        val text = extracted.text?.toString() ?: return null
-        if (extracted.startOffset < 0 || extracted.selectionEnd !in 0..text.length) return null
+            ) ?: run {
+                metric(DiagnosticMetric.TRACKPAD_EXTRACTED_UNAVAILABLE)
+                return null
+            }
+        val text = extracted.text?.toString()
+        if (text == null || extracted.startOffset < 0 || extracted.selectionEnd !in 0..text.length) {
+            metric(DiagnosticMetric.TRACKPAD_EXTRACTED_UNAVAILABLE)
+            return null
+        }
+        metric(DiagnosticMetric.TRACKPAD_EXTRACTED_AVAILABLE)
         return TrackpadBuffer(
             text,
             extracted.startOffset,
@@ -85,12 +121,13 @@ internal class CursorTrackpad(
 
     @TargetApi(34)
     private fun requestAnchor(editor: InputConnection) {
-        editor.requestCursorUpdates(
+        val accepted = editor.requestCursorUpdates(
             InputConnection.CURSOR_UPDATE_IMMEDIATE or InputConnection.CURSOR_UPDATE_MONITOR,
             InputConnection.CURSOR_UPDATE_FILTER_INSERTION_MARKER or
                 InputConnection.CURSOR_UPDATE_FILTER_EDITOR_BOUNDS or
                 InputConnection.CURSOR_UPDATE_FILTER_VISIBLE_LINE_BOUNDS,
         )
+        if (!accepted) metric(DiagnosticMetric.TRACKPAD_BOUNDS_REQUEST_REJECTED)
     }
 
     @TargetApi(34)
@@ -115,17 +152,22 @@ internal class CursorTrackpad(
         if (area.isEmpty || area.height() <= .2f) return
         requested = true
         val token = generation
+        checkpointMetric(DiagnosticMetric.TRACKPAD_BOUNDS_REQUEST_BEGIN)
         try {
             current.requestTextBoundsInfo(area, executor) { result ->
                 if (
                     token != generation ||
-                        moved || connection() !== current ||
-                        result.resultCode != TextBoundsInfoResult.CODE_SUCCESS
+                        moved || connection() !== current
                 )
                     return@requestTextBoundsInfo
+                checkpointMetric(DiagnosticMetric.TRACKPAD_BOUNDS_CALLBACK_BEGIN)
                 // This callback runs asynchronously; the request's try/catch does
                 // not protect geometry or segment access on a later main-loop turn.
                 try {
+                    if (result.resultCode != TextBoundsInfoResult.CODE_SUCCESS) {
+                        metric(DiagnosticMetric.TRACKPAD_SPATIAL_UNAVAILABLE)
+                        return@requestTextBoundsInfo
+                    }
                     val bounds = result.textBoundsInfo ?: return@requestTextBoundsInfo
                     val matrix = Matrix().also(bounds::getMatrix)
                     val inverse = Matrix()
@@ -142,20 +184,36 @@ internal class CursorTrackpad(
                         }
                         snapshot.addVisualLines(starts, bounds.startIndex, bounds.endIndex)
                         spatial = Spatial(bounds, inverse, area, point[0], point[1])
+                        metric(DiagnosticMetric.TRACKPAD_SPATIAL_READY)
                     }
                 } catch (_: RuntimeException) {
                     // Optional geometry must never interrupt relative tracking.
                     spatial = null
+                    metric(DiagnosticMetric.TRACKPAD_SPATIAL_UNAVAILABLE)
+                } finally {
+                    checkpointMetric(DiagnosticMetric.TRACKPAD_BOUNDS_CALLBACK_COMPLETE)
                 }
             }
         } catch (_: RuntimeException) {
             // Keep relative cursor motion available if the editor rejects bounds.
+            checkpointMetric(DiagnosticMetric.TRACKPAD_BOUNDS_REQUEST_EXCEPTION)
         }
     }
 
     fun move(dx: Float, dy: Float, density: Float): Boolean {
+        if (!active) {
+            metric(DiagnosticMetric.TRACKPAD_MOVE_INACTIVE)
+            return false
+        }
+        val accepted = moveInternal(dx, dy, density)
+        metric(if (accepted) DiagnosticMetric.TRACKPAD_MOVE_OK else DiagnosticMetric.TRACKPAD_MOVE_NO_CHANGE)
+        return accepted
+    }
+
+    private fun moveInternal(dx: Float, dy: Float, density: Float): Boolean {
         val snapshot = buffer ?: return false
         if (connection() !== editor) {
+            metric(DiagnosticMetric.TRACKPAD_OWNER_CHANGED)
             end()
             return false
         }
@@ -203,6 +261,7 @@ internal class CursorTrackpad(
         if (!this.active || connection() !== editor) return
         if (selecting == active) return
         selecting = active
+        metric(if (active) DiagnosticMetric.TRACKPAD_SELECT_ON else DiagnosticMetric.TRACKPAD_SELECT_OFF)
         // A different finger owns the gesture now; do not inherit accumulated
         // motion from the previous one.
         remainderX = 0f
@@ -211,8 +270,12 @@ internal class CursorTrackpad(
     }
 
     fun edge(horizontal: Int, vertical: Int): Boolean {
-        val snapshot = buffer ?: return false
+        val snapshot = buffer ?: run {
+            metric(DiagnosticMetric.TRACKPAD_EDGE_INACTIVE)
+            return false
+        }
         if (connection() !== editor) {
+            metric(DiagnosticMetric.TRACKPAD_OWNER_CHANGED)
             end()
             return false
         }
@@ -222,7 +285,9 @@ internal class CursorTrackpad(
         remainderX = 0f
         remainderY = 0f
         val previous = snapshot.position
-        return applyTarget(previous, snapshot.edge(horizontal, vertical))
+        val accepted = applyTarget(previous, snapshot.edge(horizontal, vertical))
+        metric(if (accepted) DiagnosticMetric.TRACKPAD_EDGE_OK else DiagnosticMetric.TRACKPAD_EDGE_NO_CHANGE)
+        return accepted
     }
 
     private fun applyTarget(previous: Int, target: Int): Boolean {
@@ -233,11 +298,13 @@ internal class CursorTrackpad(
         // Android accepts directional ranges: anchor first, moving endpoint second.
         // This keeps the active caret on the leading edge of a backwards selection.
         if (select(anchor, target)) return true
+        metric(DiagnosticMetric.TRACKPAD_SELECTION_REJECTED)
         end()
         return false
     }
 
     fun end() {
+        if (active) metric(DiagnosticMetric.TRACKPAD_END)
         generation++
         selecting = false
         selectionAnchor = null
