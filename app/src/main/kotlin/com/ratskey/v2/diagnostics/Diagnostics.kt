@@ -1,6 +1,10 @@
 package com.ratskey.v2.diagnostics
 
 import android.content.Context
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.os.Build
+import android.annotation.TargetApi
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -17,6 +21,9 @@ internal object Diagnostics {
     private var context: Context? = null
     private var stats: DiagnosticStats? = null
     private var startedAt = 0L
+    private var startedWall = 0L
+    private var trace = DiagnosticTrackpadTrace()
+    private var experiment = DiagnosticGeometryMode.PLATFORM_DEFAULT
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private val checkpoint = object : Runnable {
         override fun run() {
@@ -38,11 +45,14 @@ internal object Diagnostics {
             SystemClock.elapsedRealtime() - startedAt < LIMIT_MS
 
     @Synchronized
-    fun start(owner: Context) {
+    fun start(owner: Context, mode: DiagnosticGeometryMode = DiagnosticGeometryMode.PLATFORM_DEFAULT) {
         if (!BuildConfig.PRIVATE_DIAGNOSTICS) return
         context = owner.applicationContext
         handler.removeCallbacks(checkpoint)
         startedAt = SystemClock.elapsedRealtime()
+        startedWall = System.currentTimeMillis()
+        trace = DiagnosticTrackpadTrace()
+        experiment = mode
         stats = DiagnosticStats()
         sampleHeap()
         persist()
@@ -51,7 +61,10 @@ internal object Diagnostics {
 
     @Synchronized
     fun record(metric: DiagnosticMetric, amount: Long = 1) {
-        if (active) stats?.add(metric, amount)
+        if (active) {
+            stats?.add(metric, amount)
+            trace.add(metric, SystemClock.elapsedRealtime() - startedAt)
+        }
     }
 
     /** Save the current aggregates at the activation boundary, before possible UI stalls. */
@@ -68,6 +81,10 @@ internal object Diagnostics {
         if (BuildConfig.PRIVATE_DIAGNOSTICS)
             owner.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().putBoolean(GRID_KEY, enabled).apply()
     }
+
+    @Synchronized
+    fun geometryMode(): DiagnosticGeometryMode =
+        if (active) experiment else DiagnosticGeometryMode.PLATFORM_DEFAULT
 
     fun timer(eligible: Boolean): Long =
         if (eligible && active) SystemClock.elapsedRealtimeNanos() else 0L
@@ -97,6 +114,9 @@ internal object Diagnostics {
         val data = stats ?: return
         val prefs = context?.getSharedPreferences(STORE, Context.MODE_PRIVATE) ?: return
         prefs.edit().apply {
+            putLong("capture_started_wall", startedWall)
+            putString("geometry_mode", experiment.name)
+            putString("trackpad_stages", trace.csv())
             putLong("duration_ms", (SystemClock.elapsedRealtime() - startedAt).coerceIn(0, LIMIT_MS))
             DiagnosticStats.domains.forEach { putString(it, data.csv(it)) }
         }.apply()
@@ -105,7 +125,7 @@ internal object Diagnostics {
     fun hasSummary(owner: Context): Boolean = BuildConfig.PRIVATE_DIAGNOSTICS &&
         owner.getSharedPreferences(STORE, Context.MODE_PRIVATE).contains("duration_ms")
 
-    /** Export only fixed aggregate summaries; old legacy diagnostic files are never read. */
+    /** Export fixed aggregates and a bounded stage timeline; legacy diagnostic files are never read. */
     @Synchronized
     fun snapshot(owner: Context): Map<String, String> {
         if (!BuildConfig.PRIVATE_DIAGNOSTICS) return emptyMap()
@@ -115,12 +135,43 @@ internal object Diagnostics {
         return buildMap {
             put("README.txt", "RatsKey Diagnostics ${BuildConfig.VERSION_NAME}\n" +
                 "Duration (ms): ${prefs.getLong("duration_ms", 0)}\n" +
-                "Aggregate lifecycle counts, operation timing and memory summaries. No typed content, keys, passwords, host identifiers or individual event histories.\n" +
+                "Geometry experiment: ${prefs.getString("geometry_mode", "PLATFORM_DEFAULT")}\n" +
+                "Aggregate counts and a bounded timeline of trackpad activation stages. No typed content, keys, passwords, host identifiers, individual movement events or clipboard contents.\n" +
                 "If the process was interrupted, this is the last checkpoint.\n")
             DiagnosticStats.domains.forEach { domain ->
                 prefs.getString(domain, null)?.let { put("$domain.csv", it) }
             }
+            put("trackpad-stages.csv", prefs.getString("trackpad_stages", "sequence,elapsed_ms,stage\n")!!)
+            put("process-exits.csv", exitSummary(owner, prefs.getLong("capture_started_wall", 0L)))
+
         }
+    }
+
+    /** Android's own process-exit metadata only. Do not read descriptions or raw ANR traces. */
+    private fun exitSummary(owner: Context, start: Long): String {
+        val header = "elapsed_wall_ms,reason,reason_code,status,importance,pss_kib,rss_kib\n"
+        if (Build.VERSION.SDK_INT < 30 || start <= 0L) return header
+        return header + runCatching { exitRows(owner, start) }.getOrDefault("")
+    }
+
+    @TargetApi(30)
+    private fun exitRows(owner: Context, start: Long): String = buildString {
+        val manager = owner.getSystemService(ActivityManager::class.java) ?: return@buildString
+        manager.getHistoricalProcessExitReasons(owner.packageName, 0, 8)
+            .filter { it.processName == owner.packageName && it.timestamp in start..(start + LIMIT_MS + 60_000L) }
+            .sortedBy { it.timestamp }
+            .forEach { exit ->
+                val reason = when (exit.reason) {
+                    ApplicationExitInfo.REASON_CRASH -> "JAVA_CRASH"
+                    ApplicationExitInfo.REASON_CRASH_NATIVE -> "NATIVE_CRASH"
+                    ApplicationExitInfo.REASON_ANR -> "ANR"
+                    ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+                    ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+                    ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+                    else -> "OTHER"
+                }
+                appendLine("${exit.timestamp - start},$reason,${exit.reason},${exit.status},${exit.importance},${exit.pss},${exit.rss}")
+            }
     }
 
     fun writeZip(output: OutputStream, files: Map<String, String>) {

@@ -1,6 +1,6 @@
 package com.ratskey.v2.diagnostics
 
-/** Fixed vocabulary only: no arbitrary strings, typed contents, identifiers or event traces. */
+/** Fixed vocabulary only: no arbitrary strings, typed contents, identifiers or per-key traces. */
 internal enum class DiagnosticMetric(val domain: String, val unit: String = "count") {
     SERVICE_CREATE("lifecycle"), SERVICE_DESTROY("lifecycle"),
     NORMAL_START("lifecycle"), ADDRESS_START("lifecycle"), PRIVATE_START("lifecycle"),
@@ -29,6 +29,11 @@ internal enum class DiagnosticMetric(val domain: String, val unit: String = "cou
     TRACKPAD_SELECT_ON("trackpad"), TRACKPAD_SELECT_OFF("trackpad"), TRACKPAD_END("trackpad"),
     TRACKPAD_BOUNDS_REQUEST_BEGIN("trackpad"), TRACKPAD_BOUNDS_CALLBACK_BEGIN("trackpad"),
     TRACKPAD_BOUNDS_CALLBACK_COMPLETE("trackpad"),
+    TRACKPAD_MONITOR_ONLY("trackpad"), TRACKPAD_MONITOR_REQUEST_BEGIN("trackpad"),
+    TRACKPAD_MONITOR_REQUEST_ACCEPTED("trackpad"), TRACKPAD_MONITOR_REQUEST_REJECTED("trackpad"),
+    TRACKPAD_MONITOR_REQUEST_EXCEPTION("trackpad"), TRACKPAD_MONITOR_CANCEL_BEGIN("trackpad"),
+    TRACKPAD_MONITOR_CANCEL_COMPLETE("trackpad"), TRACKPAD_MONITOR_CANCEL_EXCEPTION("trackpad"),
+    TRACKPAD_BOUNDS_REQUEST_RETURN("trackpad"),
     TRACKPAD_GRID_DRAW_BEGIN("trackpad"), TRACKPAD_GRID_DRAW_COMPLETE("trackpad"), TRACKPAD_GRID_BYPASSED("trackpad"),
 }
 

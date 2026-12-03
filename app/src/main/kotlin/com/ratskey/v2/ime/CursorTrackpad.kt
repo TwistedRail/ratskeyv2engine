@@ -1,5 +1,6 @@
 package com.ratskey.v2.ime
 
+import com.ratskey.v2.diagnostics.DiagnosticGeometryMode
 import com.ratskey.v2.diagnostics.Diagnostics
 import com.ratskey.v2.diagnostics.DiagnosticMetric
 import android.annotation.TargetApi
@@ -23,6 +24,7 @@ internal class CursorTrackpad(
     private val connection: () -> InputConnection?,
     private val diagnosticEligible: () -> Boolean = { false },
     private val spatialEnabled: Boolean = TrackpadGeometryPolicy.useRemoteBounds(Build.VERSION.SDK_INT),
+    private val geometryExperiment: () -> DiagnosticGeometryMode = { DiagnosticGeometryMode.PLATFORM_DEFAULT },
     private val select: (Int, Int) -> Boolean,
 ) {
     private var buffer: TrackpadBuffer? = null
@@ -35,6 +37,7 @@ internal class CursorTrackpad(
     private var moved = false
     private var requested = false
     private var monitoring = false
+    private var allowBounds = false
     private var selecting = false
     private var selectionAnchor: Int? = null
     private var remainderX = 0f
@@ -71,10 +74,13 @@ internal class CursorTrackpad(
         }
         buffer = snapshot
         editor = current
-        if (Build.VERSION.SDK_INT >= 34 && spatialEnabled) {
+        val mode = geometryExperiment()
+        allowBounds = Build.VERSION.SDK_INT >= 34 && mode.bounds(spatialEnabled)
+        if (Build.VERSION.SDK_INT >= 34 && mode.monitor(spatialEnabled)) {
+            if (!allowBounds) metric(DiagnosticMetric.TRACKPAD_MONITOR_ONLY)
             // Bounds are an optional optimization; an unsupported remote query must
             // not cancel the bounded relative-motion fallback.
-            try { requestAnchor(current) } catch (_: RuntimeException) { metric(DiagnosticMetric.TRACKPAD_BOUNDS_REQUEST_EXCEPTION) }
+            try { requestAnchor(current) } catch (_: RuntimeException) { checkpointMetric(DiagnosticMetric.TRACKPAD_MONITOR_REQUEST_EXCEPTION) }
         } else {
             metric(DiagnosticMetric.TRACKPAD_SPATIAL_BYPASSED)
         }
@@ -125,18 +131,21 @@ internal class CursorTrackpad(
 
     @TargetApi(34)
     private fun requestAnchor(editor: InputConnection) {
+        checkpointMetric(DiagnosticMetric.TRACKPAD_MONITOR_REQUEST_BEGIN)
         monitoring = editor.requestCursorUpdates(
             InputConnection.CURSOR_UPDATE_IMMEDIATE or InputConnection.CURSOR_UPDATE_MONITOR,
             InputConnection.CURSOR_UPDATE_FILTER_INSERTION_MARKER or
                 InputConnection.CURSOR_UPDATE_FILTER_EDITOR_BOUNDS or
                 InputConnection.CURSOR_UPDATE_FILTER_VISIBLE_LINE_BOUNDS,
         )
+        checkpointMetric(if (monitoring) DiagnosticMetric.TRACKPAD_MONITOR_REQUEST_ACCEPTED
+            else DiagnosticMetric.TRACKPAD_MONITOR_REQUEST_REJECTED)
         if (!monitoring) metric(DiagnosticMetric.TRACKPAD_BOUNDS_REQUEST_REJECTED)
     }
 
     @TargetApi(34)
     fun anchor(info: CursorAnchorInfo) {
-        if (Build.VERSION.SDK_INT < 34 || !spatialEnabled || !monitoring || moved || requested) return
+        if (Build.VERSION.SDK_INT < 34 || !allowBounds || !monitoring || moved || requested) return
         val snapshot = buffer ?: return
         val current = editor ?: return
         if (info.selectionEnd != snapshot.position || info.selectionStart != snapshot.position)
@@ -198,6 +207,7 @@ internal class CursorTrackpad(
                     checkpointMetric(DiagnosticMetric.TRACKPAD_BOUNDS_CALLBACK_COMPLETE)
                 }
             }
+            checkpointMetric(DiagnosticMetric.TRACKPAD_BOUNDS_REQUEST_RETURN)
         } catch (_: RuntimeException) {
             // Keep relative cursor motion available if the editor rejects bounds.
             checkpointMetric(DiagnosticMetric.TRACKPAD_BOUNDS_REQUEST_EXCEPTION)
@@ -308,13 +318,14 @@ internal class CursorTrackpad(
     }
 
     fun end() {
-        if (active) metric(DiagnosticMetric.TRACKPAD_END)
+        if (active) checkpointMetric(DiagnosticMetric.TRACKPAD_END)
         generation++
         selecting = false
         selectionAnchor = null
         val previousEditor = editor
         val cancelMonitor = monitoring
         monitoring = false
+        allowBounds = false
         editor = null
         buffer = null
         spatial = null
@@ -323,9 +334,12 @@ internal class CursorTrackpad(
         remainderX = 0f
         remainderY = 0f
         if (Build.VERSION.SDK_INT >= 34 && cancelMonitor && previousEditor != null && connection() === previousEditor) {
+            checkpointMetric(DiagnosticMetric.TRACKPAD_MONITOR_CANCEL_BEGIN)
             try {
                 previousEditor.requestCursorUpdates(0)
+                checkpointMetric(DiagnosticMetric.TRACKPAD_MONITOR_CANCEL_COMPLETE)
             } catch (_: RuntimeException) {
+                checkpointMetric(DiagnosticMetric.TRACKPAD_MONITOR_CANCEL_EXCEPTION)
                 // Local state must be released even if the old remote editor is gone.
                 android.util.Log.w("RatsKeyTrackpad", "Unable to cancel old cursor updates")
             }

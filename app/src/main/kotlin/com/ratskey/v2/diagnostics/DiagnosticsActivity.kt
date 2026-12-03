@@ -1,6 +1,7 @@
 package com.ratskey.v2.diagnostics
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.widget.LinearLayout
@@ -14,6 +15,7 @@ import com.ratskey.v2.ui.settings.designsystem.SettingsChrome
 /** No background collection starts until the tester explicitly opts in here. */
 internal class DiagnosticsActivity : Activity() {
     private lateinit var status: TextView
+    private var pendingMode = DiagnosticGeometryMode.PLATFORM_DEFAULT
 
     override fun onCreate(savedInstanceState: Bundle?) {
         SettingsChrome.applyActivityTheme(this)
@@ -30,8 +32,22 @@ internal class DiagnosticsActivity : Activity() {
         status = chrome.heading("")
         root.addView(status)
         val card = chrome.card(root)
+        val modeButton = chrome.button(getString(R.string.diag_geometry_mode, modeLabel(pendingMode))) {}
+        modeButton.setOnClickListener {
+            val modes = DiagnosticGeometryMode.entries
+            AlertDialog.Builder(this).setTitle(R.string.diag_geometry_title)
+                .setSingleChoiceItems(modes.map(::modeLabel).toTypedArray(), pendingMode.ordinal) { dialog, which ->
+                    pendingMode = modes[which]
+                    modeButton.text = getString(R.string.diag_geometry_mode, modeLabel(pendingMode))
+                    dialog.dismiss()
+                }
+                .setNegativeButton(R.string.action_cancel, null)
+                .show().also(chrome::styleDialog)
+        }
+        chrome.addRow(card, modeButton)
+        root.addView(chrome.text(getString(R.string.diag_geometry_note), 13f, muted = true))
         chrome.addRow(card, chrome.button(getString(R.string.diag_start)) {
-            Diagnostics.start(this)
+            Diagnostics.start(this, pendingMode)
             refresh()
         })
         chrome.addRow(card, chrome.button(getString(R.string.diag_stop)) {
@@ -65,6 +81,13 @@ internal class DiagnosticsActivity : Activity() {
         super.onResume()
         if (::status.isInitialized) refresh()
     }
+
+    private fun modeLabel(mode: DiagnosticGeometryMode): String = getString(when (mode) {
+        DiagnosticGeometryMode.PLATFORM_DEFAULT -> R.string.diag_mode_default
+        DiagnosticGeometryMode.RELATIVE_ONLY -> R.string.diag_mode_relative
+        DiagnosticGeometryMode.MONITOR_ONLY -> R.string.diag_mode_monitor
+        DiagnosticGeometryMode.FULL_SPATIAL -> R.string.diag_mode_full
+    })
 
     private fun refresh() {
         status.setText(if (Diagnostics.active) R.string.diag_active

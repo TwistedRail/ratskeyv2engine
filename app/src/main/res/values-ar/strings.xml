@@ -406,4 +406,11 @@
     <string name="diag_export_failed">تعذر التصدير؛ حاول مرة أخرى</string>
     <string name="diag_show_grid">عرض شبكة لوحة التتبع (للمقارنة)</string>
     <string name="diag_grid_note">أوقف هذا الخيار لمقارنة التتبع بدون رسم الشبكة. تبقى حركة المؤشر والتحديد دون تغيير.</string>
+    <string name="diag_geometry_title">تجربة هندسة لوحة التتبع</string>
+    <string name="diag_geometry_mode">الجلسة التالية: %1$s</string>
+    <string name="diag_geometry_note">قد تؤدي أوضاع المراقبة والهندسة المكانية إلى تكرار العطل. تُطبق فقط على جلسة التسجيل التالية وتعود إلى الوضع الآمن عند الإيقاف أو انتهاء المدة أو إغلاق العملية. صدّر كل محاولة على حدة.</string>
+    <string name="diag_mode_default">الوضع الافتراضي الآمن</string>
+    <string name="diag_mode_relative">التتبع النسبي فقط</string>
+    <string name="diag_mode_monitor">مراقبة المؤشر فقط</string>
+    <string name="diag_mode_full">الهندسة المكانية الكاملة (تجريبي)</string>
 </resources>

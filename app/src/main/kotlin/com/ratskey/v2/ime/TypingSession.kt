@@ -1,5 +1,6 @@
 package com.ratskey.v2.ime
 
+import com.ratskey.v2.diagnostics.DiagnosticGeometryMode
 import com.ratskey.v2.diagnostics.Diagnostics
 import com.ratskey.v2.diagnostics.DiagnosticMetric
 import android.view.KeyEvent
@@ -56,7 +57,11 @@ class TypingSession(
         observer.candidates(words, offer)
     }
     private val trackpad =
-        CursorTrackpad(::activeConnection, { diagnosticEligible }) { start, end ->
+        CursorTrackpad(::activeConnection, { diagnosticEligible },
+            geometryExperiment = {
+                if (diagnosticEligible) Diagnostics.geometryMode()
+                else DiagnosticGeometryMode.PLATFORM_DEFAULT
+            }) { start, end ->
             val editor = writableConnection() ?: return@CursorTrackpad false
             val accepted = remoteAccepted { editor.setSelection(start, end) } && activeConnection() === editor
             if (accepted) selection.expectTrackpadSelection(start, end)
