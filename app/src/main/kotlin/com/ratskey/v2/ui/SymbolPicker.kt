@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
@@ -22,6 +23,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.PopupWindow
+import android.widget.ScrollView
 import com.ratskey.v2.R
 import com.ratskey.v2.data.EmoteCatalog
 import com.ratskey.v2.data.EmojiCategory
@@ -621,13 +623,6 @@ class SymbolPicker(
             setTextColor(tokens.primaryText)
             setPadding(dp(8), dp(8), dp(8), dp(4))
         }, LayoutParams(-1, -2))
-        val window = PopupWindow(column, dp(216).coerceAtMost(width.coerceAtLeast(dp(120))), -2, false).apply {
-            setBackgroundDrawable(ThemeSurface(tokens.background, tokens.backgroundFill,
-                dp(NativeUiTokens.pickerChipCornerDp).toFloat(), tokens.highlightText, dp(1).toFloat()))
-            isOutsideTouchable = true
-            inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
-            elevation = dp(4).toFloat()
-        }
         actions.forEach { (label, action) ->
             column.addView(button(label) {
                 dismissManagementPopup()
@@ -637,11 +632,40 @@ class SymbolPicker(
                 maxLines = 3
             }, LayoutParams(-1, -2))
         }
+        // IME windows can report misleading space below an anchor. Measure the
+        // complete menu and keep it inside the actually visible picker instead.
+        val visible = Rect()
+        if (!getLocalVisibleRect(visible) || visible.isEmpty) return
+        val popupWidth = dp(216).coerceAtMost(visible.width())
+        column.measure(
+            MeasureSpec.makeMeasureSpec(popupWidth, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        val popupHeight = column.measuredHeight.coerceAtMost(visible.height())
+        if (popupHeight <= 0) return
+        val content = ScrollView(context).apply {
+            addView(column, ViewGroup.LayoutParams(-1, -2))
+        }
+        val window = PopupWindow(content, popupWidth, popupHeight, false).apply {
+            setBackgroundDrawable(ThemeSurface(tokens.background, tokens.backgroundFill,
+                dp(NativeUiTokens.pickerChipCornerDp).toFloat(), tokens.highlightText, dp(1).toFloat()))
+            isOutsideTouchable = true
+            inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            elevation = dp(4).toFloat()
+        }
+        val pickerLocation = IntArray(2).also(::getLocationOnScreen)
+        val anchorLocation = IntArray(2).also(anchor::getLocationOnScreen)
+        val offset = EmoteMenuPlacement.offset(
+            visible.width(), visible.height(),
+            anchorLocation[0] - pickerLocation[0] - visible.left,
+            anchorLocation[1] - pickerLocation[1] - visible.top,
+            anchor.width, anchor.height, popupWidth, popupHeight,
+        )
         managementPopup = window
         window.setOnDismissListener { if (managementPopup === window) managementPopup = null }
         // An editor can be detached by the system while a long-press is being handled.
         try {
-            window.showAsDropDown(anchor)
+            window.showAsDropDown(anchor, offset.x, offset.y, Gravity.LEFT)
         } catch (_: android.view.WindowManager.BadTokenException) {
             dismissManagementPopup()
         }
