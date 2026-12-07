@@ -98,3 +98,6 @@ mise.local.toml
 /UI-STATE-CONTRACT.md
 /tools/run-ui-audit.sh
 /tools/dev-preview.sh
+
+# Opt-in diagnostic exports and local captures (never commit ZIP or extracted CSV/TXT).
+/diagnostic-exports/

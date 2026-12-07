@@ -1,1 +1,22 @@
-<resources><string name="app_name">RatsKey Diagnostics (PRIVATE)</string></resources>
+<resources><string name="app_name">RatsKey Diagnostics (PRIVATE)</string>
+    <string name="diag_title">التشخيص الخاص</string>
+    <string name="diag_description">ابدأ جلسة تشخيص صريحة ثم استخدم لوحة المفاتيح وأوقفها وصدّر الملخصات. يتوقف التسجيل بعد 30 دقيقة أو إغلاق العملية. لا تُجمع النصوص أو كلمات المرور أو هويات التطبيقات أو أحداث الكتابة الفردية أو محتوى الحافظة. بدء جلسة جديدة يستبدل الملخص السابق.</string>
+    <string name="diag_start">بدء جلسة جديدة</string>
+    <string name="diag_stop">إيقاف التسجيل</string>
+    <string name="diag_export">تصدير ملخص ZIP</string>
+    <string name="diag_active">تسجيل المقاييس المجمعة</string>
+    <string name="diag_stopped">توقف التسجيل — الملخص متاح</string>
+    <string name="diag_idle">لا يوجد تسجيل</string>
+    <string name="diag_empty">ابدأ جلسة أولاً</string>
+    <string name="diag_exported">تم تصدير الملخص</string>
+    <string name="diag_export_failed">تعذر التصدير؛ حاول مرة أخرى</string>
+    <string name="diag_show_grid">عرض شبكة لوحة التتبع (للمقارنة)</string>
+    <string name="diag_grid_note">أوقف هذا الخيار لمقارنة التتبع بدون رسم الشبكة. تبقى حركة المؤشر والتحديد دون تغيير.</string>
+    <string name="diag_geometry_title">تجربة هندسة لوحة التتبع</string>
+    <string name="diag_geometry_mode">الجلسة التالية: %1$s</string>
+    <string name="diag_geometry_note">قد تؤدي أوضاع المراقبة والهندسة المكانية إلى تكرار العطل. تُطبق فقط على جلسة التسجيل التالية وتعود إلى الوضع الآمن عند الإيقاف أو انتهاء المدة أو إغلاق العملية. صدّر كل محاولة على حدة.</string>
+    <string name="diag_mode_default">الوضع الافتراضي الآمن</string>
+    <string name="diag_mode_relative">التتبع النسبي فقط</string>
+    <string name="diag_mode_monitor">مراقبة المؤشر فقط</string>
+    <string name="diag_mode_full">الهندسة المكانية الكاملة (تجريبي)</string>
+</resources>

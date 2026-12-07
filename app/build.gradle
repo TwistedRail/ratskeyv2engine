@@ -19,7 +19,17 @@ android {
         testInstrumentationRunner 'com.ratskey.v2.test.SwipeInstrumentation'
     }
     buildFeatures { buildConfig true }
-    testBuildType "diagnostic"
+    def selectedTestBuildType = providers.gradleProperty('androidTestBuildType').getOrElse('debug')
+    if (!(selectedTestBuildType in ['debug', 'diagnostic'])) {
+        throw new GradleException('androidTestBuildType must be debug or diagnostic')
+    }
+    testBuildType selectedTestBuildType
+    sourceSets {
+        debug.java.srcDir 'src/nonDiagnostic/kotlin'
+        release.java.srcDir 'src/nonDiagnostic/kotlin'
+        testDebug.java.srcDir 'src/testNonDiagnostic/kotlin'
+        testRelease.java.srcDir 'src/testNonDiagnostic/kotlin'
+    }
     buildTypes {
         debug {
             applicationIdSuffix ".debug"

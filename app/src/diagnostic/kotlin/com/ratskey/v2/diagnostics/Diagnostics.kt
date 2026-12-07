@@ -1,6 +1,9 @@
 package com.ratskey.v2.diagnostics
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import com.ratskey.v2.R
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.os.Build
@@ -39,6 +42,10 @@ internal object Diagnostics {
             }
         }
     }
+
+    fun settingsEntry(activity: Activity): Pair<String, Intent>? =
+        if (BuildConfig.PRIVATE_DIAGNOSTICS) activity.getString(R.string.diag_title) to
+            Intent(activity, DiagnosticsActivity::class.java) else null
 
     val active: Boolean
         @Synchronized get() = BuildConfig.PRIVATE_DIAGNOSTICS && stats != null &&

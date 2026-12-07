@@ -9,11 +9,33 @@ be installed beside RatsKey without replacing it.
 
 Requires JDK 17 and Android SDK platform 35. Gradle 8.9 and Kotlin 2.1.21 are pinned in the build.
 
-```bash
-./gradlew :engine:test :app:testDebugUnitTest :app:assembleDebug
-```
+All variants build from this same checkout:
 
-APK: `app/build/outputs/apk/debug/ratskeyv2engine-debug.apk`.
+| Variant | Gradle command | Application ID |
+| --- | --- | --- |
+| Debug | `./gradlew :app:assembleDebug` | `com.ratskey.v2engine.debug` |
+| Diagnostics | `./gradlew :app:assembleDiagnostic` | `com.ratskey.v2engine.diagnostic` |
+| Release | `./gradlew :app:assembleRelease` | `com.ratskey.v2engine` |
+
+Use `tools/build-variant.sh debug`, `tools/build-variant.sh diagnostic`, or
+`tools/build-variant.sh release` for unit tests, lint, packaging and APK identity/isolation checks.
+Pass an optional output directory as the second argument for a verified APK and SHA-256 checksum.
+A release APK is unsigned unless a production signing configuration is supplied; signing and publishing
+are separate steps. Debug and diagnostic packages can coexist with the release app.
+
+Android instrumentation targets debug by default. To build the diagnostic instrumentation alongside
+the diagnostic APK, use `./gradlew -PandroidTestBuildType=diagnostic :app:assembleDiagnostic :app:assembleDiagnosticAndroidTest`.
+The normal test command remains `./gradlew :engine:test :app:testDebugUnitTest`.
+
+The diagnostic recorder, UI, resources and exporter exist only in `app/src/diagnostic/`.
+Other variants compile inert shared hooks from `app/src/nonDiagnostic/` and have no diagnostic screen,
+capture, export or experimental geometry control. The diagnostic APK defaults to capture off; use
+**System & Privacy → Private diagnostics** to start, stop and export a bounded aggregate summary.
+Diagnostic exports contain no typed text or raw keystrokes. Keep exported ZIPs and extracted files
+in the local `diagnostic-exports/` directory, which is ignored by Git. Do not add captures to issues,
+releases or source control. No Internet permission is needed by any variant.
+
+APK outputs are under `app/build/outputs/apk/<variant>/`.
 
 The local `local.properties` points to the installed SDK on this laptop. On another machine,
 set `ANDROID_HOME` or create a local SDK path. Open the project root in Android Studio.
