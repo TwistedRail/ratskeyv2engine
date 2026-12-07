@@ -768,6 +768,35 @@ class SwipeInstrumentation : Instrumentation() {
                 focus(activity, normal)
                 waitForKeyboard()
             }
+            // Real Android editor path: verify the user-facing suggestion strip after retapping
+            // an earlier recognized word (not only the detached InputConnection fixture).
+            val recallCap = settings.getBoolean("auto_cap", false)
+            try {
+                settings.edit().putBoolean("auto_cap", false).commit()
+                focus(activity, password)
+                runOnMainSync { normal.setText("") }
+                focus(activity, normal)
+                waitForKeyboard()
+                val alternatives = engine.analyze(listOf(performSwipe("cat"))).candidates
+                check(alternatives.size >= 2) { "Real swipe recall fixture has no alternatives" }
+                val initial = alternatives.first().word
+                val alternate = alternatives.first { it.word != initial }.word
+                await("initial real swipe candidates") { text(normal) == initial && findCandidate(alternate) != null }
+                normalTap(32)
+                "tail".forEach { normalTap(it.code) }
+                await("following text") { text(normal) == "$initial tail" }
+                runOnMainSync { normal.setSelection(1) }
+                await("real previously swiped word restores toolbar") { findCandidate(alternate) != null }
+                await("choose recalled real alternative") { findCandidate(alternate)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
+                await("real recalled choice preserves surrounding text") { text(normal) == "$alternate tail" }
+                report.appendLine("PASS live RK-021 previous word recall and isolated replacement")
+            } finally {
+                settings.edit().putBoolean("auto_cap", recallCap).commit()
+                focus(activity, password)
+                runOnMainSync { normal.setText("") }
+                focus(activity, normal)
+                waitForKeyboard()
+            }
             // A tap and a later swipe must share the same unfinished word, even after restart.
             fun mixedSwipe(restart: Boolean): String {
                 val down = SystemClock.uptimeMillis()

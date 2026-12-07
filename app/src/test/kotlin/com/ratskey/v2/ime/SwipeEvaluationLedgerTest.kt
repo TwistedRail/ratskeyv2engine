@@ -72,4 +72,19 @@ class SwipeEvaluationLedgerTest {
         assertNull(ledger.at(4))
         assertNotNull(ledger.at(6))
     }
+    @Test fun verifiedActiveOccurrenceSurvivesAppendAndFinalizationReplacesItWithoutDuplication() {
+        val ledger = SwipeEvaluationLedger(2)
+        val active = ledger.add(0, "car", words, 0L)!!
+        ledger.edit(3, 3, 1) // delimiter
+        assertEquals(active, ledger.at(1))
+        val committed = ledger.add(0, "car", words, 0L)!!
+        ledger.add(4, "car", words, 0L)
+        // Provisional and finalized records for one span did not consume two slots.
+        assertEquals(committed, ledger.at(1))
+        assertNotNull(ledger.at(5))
+        ledger.edit(1, 2, 1) // overlapping edit must invalidate the exact occurrence
+        assertNull(ledger.at(1))
+        assertNotNull(ledger.at(5))
+    }
+
 }

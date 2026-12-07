@@ -422,7 +422,8 @@ class TypingSession(
         }
     }
 
-    private fun clearLedger() {
+    private fun clearLedger(reason: DiagnosticMetric = DiagnosticMetric.RECALL_HISTORY_CLEARED) {
+        if (!ledger.isEmpty) typingDiagnostic(reason)
         ledger.clear()
         recentInsertion = null
         undoAlternatives = emptyList()
@@ -607,6 +608,13 @@ class TypingSession(
                             recentInsertion = insertion
                             typingDiagnostic(if (insertion is SwipeInsertion) DiagnosticMetric.INSERTION_SPAN_VERIFIED
                                 else DiagnosticMetric.INSERTION_SPAN_UNVERIFIED)
+                            // The exact span is already verified. Keep its alternatives immediately,
+                            // independently of adaptive-learning acceptance or a later delimiter.
+                            // Any subsequent overlapping edit invalidates the entry; recall still
+                            // requires exact text and word-boundary verification before display/write.
+                            if (insertion is SwipeInsertion && owns(owner)) {
+                                recordRecall(insertion.start + anchor.leading.length, word, raw, revision, swipe = true)
+                            }
                         } else {
                             typingDiagnostic(DiagnosticMetric.INSERTION_POLICY_INELIGIBLE)
                         }
@@ -884,6 +892,12 @@ class TypingSession(
         return original.toString().takeIf { it.length <= SwipeEvaluationLedger.MAX_WORD }
     }
 
+    private fun recordRecall(start: Int, word: String, choices: List<WordCandidate>, revision: Long, swipe: Boolean) {
+        if (!recallEligible || revision != adaptive.revision) return
+        val record = ledger.add(start, word, choices, revision, swipe)
+        typingDiagnostic(if (record != null) DiagnosticMetric.RECALL_RECORD_ADDED else DiagnosticMetric.RECALL_RECORD_NOT_ADDED)
+    }
+
     private fun rememberCompletedWord(
         start: Int?, word: String, delimiter: String, choices: List<WordCandidate>, revision: Long, swipe: Boolean,
         owner: EditOwner? = null,
@@ -891,10 +905,11 @@ class TypingSession(
         if (!owns(owner) || !recallEligible || start == null || choices.isEmpty() || word.length > SwipeEvaluationLedger.MAX_WORD ||
             revision != adaptive.revision) return
         val editor = writableConnection() ?: return
+        val bound = owner ?: EditOwner(editor, identity ?: return)
         val cursor = selection.cursorEnd
         if (start.toLong() + word.length + delimiter.length == cursor.toLong() &&
             selection.canResume(cursor, cursor) && verifiedSpan(editor, start, word + delimiter, cursor, false) &&
-            writableConnection() === editor && owns(owner)) ledger.add(start, word, choices, revision, swipe)
+            writableConnection() === editor && owns(bound)) recordRecall(start, word, choices, revision, swipe)
     }
 
     private fun wordEdge(code: Int): Boolean = Character.isLetterOrDigit(code) || DictionaryWordKey.isMark(code) ||
@@ -997,11 +1012,11 @@ class TypingSession(
         if (word.isNotEmpty() && !finished && activeConnection() === editor && editor != null)
             compositionUncertain = true
         val accepted = verify && finished && activeConnection() === editor &&
-            identity == editorIdentity && language?.code == lang &&
-            verifiedSpan(editor!!, origin!!, word, cursor, boundaries = false)
+            identity === editorIdentity && language?.code == lang &&
+            verifiedSpan(editor!!, origin!!, word, cursor, boundaries = false) && identity === editorIdentity
         if (!owns(owner)) return false
         if (accepted && remembering && recallEligible && evaluationRevision == adaptive.revision)
-            ledger.add(origin!!, word, evaluationCandidates, evaluationRevision)
+            recordRecall(origin!!, word, evaluationCandidates, evaluationRevision, swipe = true)
         evaluationCandidates = emptyList()
         if (accepted && learning && adaptiveEligible) adaptive.finish(lang, word, true)
         else adaptive.cancel()
@@ -1077,16 +1092,26 @@ class TypingSession(
             val editor = activeConnection() ?: return@run
             if (swipeComplete) {
                 val previous = composing
-                val valid = verifiedCursor(editor, selection.cursorEnd) && verifiedWord(editor, previous)
+                val recallOwner = EditOwner(editor, identity ?: return@run)
+                val valid = verifiedCursor(editor, selection.cursorEnd) && owns(recallOwner) && verifiedWord(editor, previous)
+                if (!owns(recallOwner)) return@run
                 if (recallEligible && !valid) {
                     clearCandidates()
                     return@run
                 }
                 composing = candidate.word
                 swipeAutomaticOriginal = null // explicit selection is not an automatic change
-                val composed = composeText(composing)
+                val composed = composeText(composing, recallOwner)
+                if (!owns(recallOwner)) return@run
                 adaptive.choose(language?.code.orEmpty(), previous, composing,
                     valid && composed && adaptiveEligible)
+                if (composed && owns(recallOwner) && recallEligible) {
+                    val start = selection.compositionOrigin
+                    val cursor = selection.cursorEnd
+                    if (start != null && start.toLong() + composing.length == cursor.toLong() &&
+                        verifiedSpan(editor, start, composing, cursor, false) && owns(recallOwner))
+                        recordRecall(start, composing, evaluationCandidates, evaluationRevision, swipe = true)
+                }
             } else {
                 val correction = completedCorrection ?: return@run
                 val previous = correction.text + correction.delimiter
@@ -1165,7 +1190,9 @@ class TypingSession(
 
     private fun verifiedSelection(editor: InputConnection, start: Int, end: Int): Boolean = runCatching {
         if (Build.VERSION.SDK_INT >= 31) {
-            val surrounding = editor.getSurroundingText(0, 0, 0)
+            // Some real editors return an empty, origin-zero snapshot for (0, 0)
+            // even at a nonzero caret. Ask for a tiny bounded context instead.
+            val surrounding = editor.getSurroundingText(2, 2, 0)
             if (surrounding != null && surrounding.offset >= 0) {
                 return@runCatching surrounding.offset.toLong() + surrounding.selectionStart == start.toLong() &&
                     surrounding.offset.toLong() + surrounding.selectionEnd == end.toLong()
@@ -1249,19 +1276,24 @@ class TypingSession(
             return
         }
         val editor = activeConnection() ?: return
+        val bound = EditOwner(editor, identity ?: return)
         val entry = ledger.at(cursor) ?: run {
             typingDiagnostic(DiagnosticMetric.RECALL_NO_MATCH)
             return
         }
-        if (entry.revision != adaptive.revision || !verifiedEvaluation(editor, entry, cursor)) {
+        val verified = entry.revision == adaptive.revision && verifiedEvaluation(editor, entry, cursor)
+        if (!owns(bound)) return // a reentrant host read must not publish another field's candidates
+        if (!verified || !recallEligible || ledger.at(cursor) != entry || entry.revision != adaptive.revision) {
             ledger.remove(entry)
             typingDiagnostic(DiagnosticMetric.RECALL_VERIFICATION_FAILED)
             return
         }
+        val candidates = if (entry.swipe) adaptive.rank(language?.code.orEmpty(), entry.alternatives, adaptiveEligible)
+            else entry.alternatives
+        if (!owns(bound) || !recallEligible || ledger.at(cursor) != entry || entry.revision != adaptive.revision) return
         completedCorrectionsReset()
         recalled = entry
-        currentCandidates = if (entry.swipe) adaptive.rank(language?.code.orEmpty(), entry.alternatives, adaptiveEligible)
-            else entry.alternatives
+        currentCandidates = candidates
         typingDiagnostic(DiagnosticMetric.RECALL_RESTORED)
         publishCandidates(currentCandidates, null)
     }
@@ -1273,7 +1305,7 @@ class TypingSession(
         val oldIdentity = identity
         // Remote reads and selection changes can outlive the editor that began
         // them. Recheck ownership immediately before each write.
-        fun ownsEditor() = writableConnection() === editor && identity == oldIdentity
+        fun ownsEditor() = writableConnection() === editor && identity === oldIdentity
         if (!recallEligible || entry.revision != adaptive.revision ||
             candidate !in entry.alternatives || !verifiedEvaluation(editor, entry, cursor) || !ownsEditor()
         ) {
@@ -1688,7 +1720,7 @@ class TypingSession(
         val verified = editor != null && verifiedSelection(editor, selection.cursorStart, selection.cursorEnd)
         if (!owns(owner)) return null
         if (!verified) {
-            clearLedger()
+            clearLedger(DiagnosticMetric.RECALL_HISTORY_CLEARED_UNVERIFIED_EDIT)
             return null
         }
         return (selection.compositionOrigin ?: minOf(selection.cursorStart, selection.cursorEnd)) to
@@ -1738,7 +1770,8 @@ class TypingSession(
 
     private fun sendKey(code: Int) {
         val editor = writableConnection() ?: return
-        if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) clearLedger()
+        if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT)
+            clearLedger(DiagnosticMetric.RECALL_HISTORY_CLEARED_UNKNOWN_KEY)
         selection.acceptUnknownUpdate()
         remoteAccepted { editor.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code)) }
         if (activeConnection() === editor)

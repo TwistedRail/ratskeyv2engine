@@ -320,6 +320,63 @@ internal object Phase1TypingAudit {
             check(editor!!.text == "$swipeAlternative tail")
             report.appendLine("PASS RK-021 previous swipe candidate recall still preserves neighboring text")
 
+            // A user can move the caret directly into a verified active swipe before typing
+            // another delimiter. Recall must not depend on adaptive-learning acceptance.
+            reset()
+            swipe(ambiguousSwipe)
+            expect(swipeWord)
+            select(1)
+            check(visible.any { it.word == swipeWord } && visible.any { it.word != swipeWord }) {
+                "Moving into an active verified swipe lost its alternatives"
+            }
+            report.appendLine("PASS RK-021 verified active swipe candidates survive direct cursor revisit")
+
+            // Some host editors report unusable offsets for a zero-length surrounding-text
+            // query even though their bounded nonempty snapshot and writes are valid.
+            if (Build.VERSION.SDK_INT >= 31) {
+                reset("prefix ", wrap = { old ->
+                    object : InputConnectionWrapper(old, false) {
+                        @android.annotation.TargetApi(31)
+                        override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? =
+                            if (beforeLength == 0 && afterLength == 0) SurroundingText("", 0, 0, 0)
+                            else super.getSurroundingText(beforeLength, afterLength, flags)
+                    }
+                })
+                swipe(ambiguousSwipe)
+                space()
+                swipe(gesture("apple"))
+                space()
+                select(8)
+                check(visible.any { it.word == swipeWord } && visible.any { it.word != swipeWord }) {
+                    "Zero-context offset quirk erased verified history"
+                }
+                report.appendLine("PASS RK-021 bounded surrounding query preserves recall on zero-context offset quirk")
+
+                var armedRecall = false
+                var changedRecallOwner = false
+                reset(wrap = { old ->
+                    object : InputConnectionWrapper(old, false) {
+                        @android.annotation.TargetApi(31)
+                        override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? {
+                            val answer = super.getSurroundingText(beforeLength, afterLength, flags)
+                            if (armedRecall && !changedRecallOwner) {
+                                changedRecallOwner = true
+                                reset("new field", 1, fieldId = 1)
+                            }
+                            return answer
+                        }
+                    }
+                })
+                swipe(ambiguousSwipe)
+                space()
+                armedRecall = true
+                select(1)
+                check(changedRecallOwner) { "Recall did not verify the live span" }
+                expect("new field", 1)
+                check(visible.isEmpty()) { "Recall published stale candidates after rebind" }
+                report.appendLine("PASS RK-021 reentrant editor rebind cannot publish old history")
+            }
+
             // RK-023: partial active manual composition must be finished, not used as a new swipe prefix.
             reset()
             type(taps("bat"))
