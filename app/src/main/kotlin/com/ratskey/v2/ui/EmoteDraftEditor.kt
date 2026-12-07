@@ -38,7 +38,7 @@ internal class EmoteDraftEditor(
     private val tokens = NativeUiTokens.from(theme)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
-    private val field = object : EditText(context) {
+    private val textField = object : EditText(context) {
         // Avoid asking Android to start a second input session in the IME's own window.
         override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? = null
 
@@ -83,7 +83,7 @@ internal class EmoteDraftEditor(
     }
 
     // No copies/synchronization between the text field and the detached InputConnection.
-    val editable: Editable get() = field.text
+    val editable: Editable get() = textField.text
 
     private val status = TextView(context).apply {
         textSize = 13f
@@ -129,7 +129,7 @@ internal class EmoteDraftEditor(
             setPadding(dp(2), 0, dp(2), dp(6))
             gravity = Gravity.START
         }, LayoutParams(-1, -2))
-        body.addView(field, LayoutParams(-1, -2, 1f))
+        body.addView(textField, LayoutParams(-1, -2, 1f))
         body.addView(status, LayoutParams(-1, -2).apply { topMargin = dp(4) })
         body.addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -155,7 +155,7 @@ internal class EmoteDraftEditor(
         save.alpha = if (canSave) 1f else .5f
     }
 
-    fun focusEditor() { field.requestFocus() }
+    fun focusEditor() { textField.requestFocus() }
 
     fun detachCallbacks() {
         onChanged = null
