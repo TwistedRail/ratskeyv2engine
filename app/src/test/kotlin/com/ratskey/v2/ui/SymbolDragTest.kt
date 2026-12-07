@@ -58,8 +58,46 @@ class SymbolDragTest {
         }
         drag.secondaryDown(10, 155f, 106f, -6)
         assertEquals(SymbolDrag.SecondaryResult.TogglePage, drag.secondaryUp(10, 155f, 106f, -6))
-        assertFalse(drag.ownerMove(155f, 106f, -6))
+        assertTrue(drag.ownerMove(155f, 106f, -6))
         assertEquals(SymbolDrag.Result.Cancel, drag.result('4'.code))
+    }
+
+    @Test
+    fun ownerCanSwitchBothWaysDuringMultiEntryWithoutCommittingOnRelease() {
+        val drag = SymbolDrag(5, 100f, 200f, 8)
+        drag.secondaryDown(12, 200f, 100f, '$'.code)
+        assertEquals(SymbolDrag.SecondaryResult.Commit('$'.code), drag.secondaryUp(12, 200f, 100f, '$'.code))
+        assertTrue(drag.ownerMove(150f, 100f, -6))
+        assertFalse(drag.ownerMove(150f, 100f, -6))
+        drag.secondaryDown(12, 210f, 100f, '€'.code)
+        assertEquals(SymbolDrag.SecondaryResult.Commit('€'.code), drag.secondaryUp(12, 210f, 100f, '€'.code))
+        assertFalse(drag.ownerMove(180f, 100f, '€'.code))
+        assertTrue(drag.ownerMove(150f, 100f, -6))
+        assertFalse(drag.ownerHighlight('4'.code))
+        assertEquals(SymbolDrag.Result.Cancel, drag.result('4'.code))
+    }
+
+    @Test
+    fun switchingPageInvalidatesSecondaryTapStartedOnOldPage() {
+        val drag = SymbolDrag(5, 100f, 200f, 8)
+        drag.secondaryDown(12, 200f, 100f, '3'.code)
+        assertTrue(drag.ownerMove(150f, 100f, -6))
+        // Even if the new layout happens to have the same symbol, the tap is stale.
+        assertEquals(SymbolDrag.SecondaryResult.None, drag.secondaryUp(12, 200f, 100f, '3'.code))
+        drag.secondaryDown(12, 200f, 100f, '€'.code)
+        assertEquals(SymbolDrag.SecondaryResult.Commit('€'.code), drag.secondaryUp(12, 200f, 100f, '€'.code))
+    }
+
+    @Test
+    fun secondaryPageChangeDoesNotToggleUnderStationaryOwner() {
+        val drag = SymbolDrag(5, 100f, 200f, 8)
+        assertFalse(drag.ownerMove(150f, 100f, '3'.code))
+        drag.secondaryDown(12, 200f, 100f, -6)
+        assertEquals(SymbolDrag.SecondaryResult.TogglePage, drag.secondaryUp(12, 200f, 100f, -6))
+        drag.secondaryChangedPage(150f, 100f)
+        assertFalse(drag.ownerMove(150f, 100f, -6))
+        assertFalse(drag.ownerMove(153f, 100f, -6))
+        assertTrue(drag.ownerMove(180f, 100f, -6))
     }
 
     @Test
@@ -86,7 +124,7 @@ class SymbolDragTest {
             assertEquals(expected, drag.secondaryUp(id, 200f, 200f, code))
             assertEquals(SymbolDrag.SecondaryResult.None, drag.secondaryUp(id, 200f, 200f, code))
         }
-        assertFalse(drag.ownerMove(200f, 200f, -6))
+        assertTrue(drag.ownerMove(200f, 200f, -6))
         assertEquals(SymbolDrag.Result.Cancel, drag.result('4'.code))
     }
 }

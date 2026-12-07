@@ -26,4 +26,17 @@ class DiagnosticTrackpadTraceTest {
         assertFalse(DiagnosticGeometryMode.PLATFORM_DEFAULT.monitor(false))
         assertTrue(DiagnosticGeometryMode.PLATFORM_DEFAULT.bounds(true))
     }
+    @Test fun policyReasonsAreStagesButTypingOutcomesRemainAggregateOnly() {
+        val trace = DiagnosticTrackpadTrace()
+        trace.add(DiagnosticMetric.TRACKPAD_HOLD_CLASSLESS, 1)
+        trace.add(DiagnosticMetric.TRACKPAD_HOLD_DENIED_RAW_MODE, 2)
+        trace.add(DiagnosticMetric.AUTO_UNDO_APPLIED, 3)
+        trace.add(DiagnosticMetric.RECALL_RESTORED, 4)
+        val output = trace.csv()
+        assertTrue(output.contains("TRACKPAD_HOLD_CLASSLESS"))
+        assertTrue(output.contains("TRACKPAD_HOLD_DENIED_RAW_MODE"))
+        assertFalse(output.contains("AUTO_UNDO_APPLIED"))
+        assertFalse(output.contains("RECALL_RESTORED"))
+    }
+
 }

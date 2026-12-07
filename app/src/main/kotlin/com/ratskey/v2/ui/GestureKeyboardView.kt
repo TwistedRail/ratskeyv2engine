@@ -1075,7 +1075,10 @@ class GestureKeyboardView(
                     symbolTarget = null
                     val keep = when (result) {
                         SymbolDrag.SecondaryResult.None -> true
-                        SymbolDrag.SecondaryResult.TogglePage -> events.onSymbolDragPage()
+                        SymbolDrag.SecondaryResult.TogglePage -> {
+                            drag.secondaryChangedPage(rawX(event, ownerIndex), rawY(event, ownerIndex))
+                            events.onSymbolDragPage()
+                        }
                         is SymbolDrag.SecondaryResult.Commit -> events.onSymbolDragCommit(result.code)
                     }
                     if (!keep && symbolDrag === drag) finishSymbolDrag(SymbolDrag.Result.Cancel, true)

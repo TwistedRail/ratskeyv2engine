@@ -912,12 +912,13 @@ class SwipeInstrumentation : Instrumentation() {
                 SystemClock.sleep(180)
                 return time
             }
-            fun secondaryTap(start: Long, point: Pair<Float, Float>, reorder: Boolean = false) {
+            fun secondaryTap(start: Long, point: Pair<Float, Float>, reorder: Boolean = false,
+                             ownerPoint: Pair<Float, Float> = symbolsKey) {
                 inject(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_POINTER_DOWN or
-                    (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(ownerId to symbolsKey, secondaryId to point))
+                    (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(ownerId to ownerPoint, secondaryId to point))
                 SystemClock.sleep(25)
-                val pointers = if (reorder) listOf(secondaryId to point, ownerId to symbolsKey)
-                    else listOf(ownerId to symbolsKey, secondaryId to point)
+                val pointers = if (reorder) listOf(secondaryId to point, ownerId to ownerPoint)
+                    else listOf(ownerId to ownerPoint, secondaryId to point)
                 if (reorder) inject(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, pointers)
                 val index = if (reorder) 0 else 1
                 inject(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_POINTER_UP or
@@ -957,6 +958,24 @@ class SwipeInstrumentation : Instrumentation() {
             ownerUp(multiple)
             expectAlphabetAfter("\$34€", "owner release restores alphabet without duplicate symbol")
             report.appendLine("PASS RK-024 owner hold with repeated second-finger taps, pointer reorder and second-finger ALT navigation")
+
+            setEditor("")
+            val ownerToggle = temporaryDown()
+            secondaryTap(ownerToggle, symbolPoint('$'.code))
+            inject(ownerToggle, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, listOf(ownerId to altPoint))
+            SystemClock.sleep(80)
+            inject(ownerToggle, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, listOf(ownerId to altPoint))
+            secondaryTap(ownerToggle, euroPoint, reorder = true, ownerPoint = altPoint)
+            await("owner navigates ALT after secondary tap") { text(normal) == "\$€" }
+            val alt2Point = symbolPoint(-6, alternate = true)
+            inject(ownerToggle, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, listOf(ownerId to euroPoint))
+            inject(ownerToggle, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, listOf(ownerId to alt2Point))
+            SystemClock.sleep(80)
+            secondaryTap(ownerToggle, symbolPoint('3'.code), ownerPoint = alt2Point)
+            await("owner navigates back while secondary entry continues") { text(normal) == "\$€3" }
+            inject(ownerToggle, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, listOf(ownerId to alt2Point))
+            expectAlphabetAfter("\$€3", "owner release after page navigation restores alphabet")
+            report.appendLine("PASS RK-024 owner ALT navigation while multifinger temporary mode is active")
 
             setEditor("")
             val cancelledContact = temporaryDown()

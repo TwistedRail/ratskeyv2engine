@@ -112,4 +112,20 @@ class TypingPreferencesTest {
         assertTrue(TypingPreferences.isPreference(FieldGesture.PUNCTUATION.key(FormattingContext.PASSWORD)))
         assertTrue(TypingPreferences.isPreference(TypingPreferences.RAW_LITERAL_KEY))
     }
+    @Test
+    fun trackpadDecisionExplainsPolicyGateWithoutEditorContent() {
+        val normal = EditorPolicy.from(InputType.TYPE_CLASS_TEXT, 0)
+        val password = EditorPolicy.from(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, 0)
+        val classless = EditorPolicy.from(InputType.TYPE_NULL, 0)
+        val literal = EditorPolicy.from(InputType.TYPE_NULL, 0, rawLiteralMode = true)
+        val defaults = TypingPreferences()
+        val disabled = defaults.copy(fieldGestures = mapOf(FieldGesture.TRACKPAD.key(FormattingContext.RAW) to false))
+        assertEquals(FieldGestureDecision.ALLOWED, defaults.gestureDecision(FieldGesture.TRACKPAD, normal))
+        assertEquals(FieldGestureDecision.ALLOWED, defaults.gestureDecision(FieldGesture.TRACKPAD, classless))
+        assertEquals(FieldGestureDecision.UNAVAILABLE_FIELD, defaults.gestureDecision(FieldGesture.TRACKPAD, password))
+        assertEquals(FieldGestureDecision.RAW_LITERAL_MODE, defaults.gestureDecision(FieldGesture.TRACKPAD, literal))
+        assertEquals(FieldGestureDecision.DISABLED_SETTING, disabled.gestureDecision(FieldGesture.TRACKPAD, classless))
+        assertEquals(FieldGestureDecision.ALLOWED, disabled.gestureDecision(FieldGesture.TRACKPAD, normal))
+    }
+
 }

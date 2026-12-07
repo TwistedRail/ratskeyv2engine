@@ -43,6 +43,8 @@ enum class FieldGesture(val preference: String, val label: String) {
     fun default(context: FormattingContext) = available(context)
 }
 
+enum class FieldGestureDecision { ALLOWED, RAW_LITERAL_MODE, UNAVAILABLE_FIELD, DISABLED_SETTING }
+
 enum class FormattingOption(val preference: String, val label: String, val normalDefault: Boolean) {
     CORRECTION("auto_correct", "Correct typed words", true),
     CAPITALIZATION("auto_cap", "Automatic capitalization", true),
@@ -80,11 +82,18 @@ data class TypingPreferences(
     fun adaptiveAllowed(policy: EditorPolicy): Boolean =
         adaptiveWordRanking && policy.learning && !policy.literal && !policy.address
 
-    fun gestureAllowed(gesture: FieldGesture, policy: EditorPolicy): Boolean {
+    fun gestureDecision(gesture: FieldGesture, policy: EditorPolicy): FieldGestureDecision {
         val context = FormattingContext.forPolicy(policy)
-        if (policy.raw && gesture != FieldGesture.PUNCTUATION) return false
-        return gesture.available(context) && (fieldGestures[gesture.key(context)] ?: gesture.default(context))
+        return when {
+            policy.raw && gesture != FieldGesture.PUNCTUATION -> FieldGestureDecision.RAW_LITERAL_MODE
+            !gesture.available(context) -> FieldGestureDecision.UNAVAILABLE_FIELD
+            !(fieldGestures[gesture.key(context)] ?: gesture.default(context)) -> FieldGestureDecision.DISABLED_SETTING
+            else -> FieldGestureDecision.ALLOWED
+        }
     }
+
+    fun gestureAllowed(gesture: FieldGesture, policy: EditorPolicy): Boolean =
+        gestureDecision(gesture, policy) == FieldGestureDecision.ALLOWED
 
     fun effective(policy: EditorPolicy): FormattingOptions {
         if (policy.literal || policy.password) return FormattingOptions.DISABLED

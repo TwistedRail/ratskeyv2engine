@@ -17,6 +17,9 @@ internal class SymbolDrag(
     private var altLatched = false
     private var altX = 0f
     private var altY = 0f
+    private var secondaryPageChanged = false
+    private var secondaryPageX = 0f
+    private var secondaryPageY = 0f
     var moved = false
         private set
 
@@ -27,7 +30,13 @@ internal class SymbolDrag(
     /** Switch only on a genuine ALT crossing, never because a page moved under the finger. */
     fun ownerMove(x: Float, y: Float, code: Int?, allowPageSwitch: Boolean = true): Boolean {
         update(x, y)
-        if (multiEntry || !moved) return false
+        if (!moved) return false
+        if (secondaryPageChanged) {
+            // A second-finger ALT tap may re-layout underneath a stationary owner.
+            // Require genuine owner motion before another owner-triggered page change.
+            if (hypot(x - secondaryPageX, y - secondaryPageY) <= slop) return false
+            secondaryPageChanged = false
+        }
         if (altLatched) {
             if (code != ALT && hypot(x - altX, y - altY) > slop) altLatched = false
             return false
@@ -36,7 +45,16 @@ internal class SymbolDrag(
         altLatched = true
         altX = x
         altY = y
+        // A tap begun on the old page cannot be committed after the owner changed it.
+        secondary?.valid = false
         return true
+    }
+
+    fun secondaryChangedPage(ownerX: Float, ownerY: Float) {
+        secondaryPageX = ownerX
+        secondaryPageY = ownerY
+        secondaryPageChanged = true
+        altLatched = false
     }
 
     fun ownerHighlight(code: Int?): Boolean = !multiEntry && moved && !altLatched && printable(code)

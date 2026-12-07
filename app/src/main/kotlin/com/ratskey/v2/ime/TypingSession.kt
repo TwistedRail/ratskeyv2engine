@@ -115,6 +115,10 @@ class TypingSession(
     private val diagnosticEligible: Boolean
         get() = hostSession && !policy.password && editorOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
 
+    private fun typingDiagnostic(metric: DiagnosticMetric) {
+        if (diagnosticEligible) Diagnostics.record(metric)
+    }
+
     private inline fun remoteAccepted(operation: () -> Boolean): Boolean {
         val start = Diagnostics.timer(diagnosticEligible)
         val accepted = try { operation() } catch (_: RuntimeException) {
@@ -601,6 +605,8 @@ class TypingSession(
                             else UnverifiedInsertion
                             if (!owns(owner) || writableConnection() !== owner.connection) return@recognize
                             recentInsertion = insertion
+                            typingDiagnostic(if (insertion is SwipeInsertion) DiagnosticMetric.INSERTION_SPAN_VERIFIED
+                                else DiagnosticMetric.INSERTION_SPAN_UNVERIFIED)
                         }
                         if (owns(owner)) publishCandidates(choices, null)
                     } else {
@@ -1225,19 +1231,30 @@ class TypingSession(
 
     private fun restoreEvaluation(cursor: Int) {
         if (recalled != null) clearCandidates()
-        if (!recallEligible || trackpad.active || ledger.isEmpty || composing.isNotEmpty() ||
-            !selection.canResume(cursor, cursor)
-        ) return
+        if (!recallEligible) {
+            typingDiagnostic(DiagnosticMetric.RECALL_POLICY_INELIGIBLE)
+            return
+        }
+        if (trackpad.active || composing.isNotEmpty() || !selection.canResume(cursor, cursor)) return
+        if (ledger.isEmpty) {
+            typingDiagnostic(DiagnosticMetric.RECALL_NO_HISTORY)
+            return
+        }
         val editor = activeConnection() ?: return
-        val entry = ledger.at(cursor) ?: return
+        val entry = ledger.at(cursor) ?: run {
+            typingDiagnostic(DiagnosticMetric.RECALL_NO_MATCH)
+            return
+        }
         if (entry.revision != adaptive.revision || !verifiedEvaluation(editor, entry, cursor)) {
             ledger.remove(entry)
+            typingDiagnostic(DiagnosticMetric.RECALL_VERIFICATION_FAILED)
             return
         }
         completedCorrectionsReset()
         recalled = entry
         currentCandidates = if (entry.swipe) adaptive.rank(language?.code.orEmpty(), entry.alternatives, adaptiveEligible)
             else entry.alternatives
+        typingDiagnostic(DiagnosticMetric.RECALL_RESTORED)
         publishCandidates(currentCandidates, null)
     }
 
@@ -1417,14 +1434,21 @@ class TypingSession(
         recentInsertion = null
         if (bothSides && insertion != null && recallEligible) {
             val owner = exactOwner ?: return
+            var accepted = false
             if (insertion is SwipeInsertion && owns(owner) && selection.canResume(insertion.end, insertion.end) &&
                 verifiedSpan(editor, insertion.start, insertion.text, insertion.end, false) && owns(owner) &&
                 writableConnection() === editor) {
-                if (composing.isNotEmpty() && !finishWord(owner = owner)) return
+                if (composing.isNotEmpty() && !finishWord(owner = owner)) {
+                    if (owns(owner)) typingDiagnostic(DiagnosticMetric.INSERTION_EXACT_DELETE_REJECTED)
+                    return
+                }
                 if (owns(owner) && writableConnection() === editor)
-                    replaceExactRecentSuffix(editor, insertion.end, insertion.text, "", owner)
+                    accepted = replaceExactRecentSuffix(editor, insertion.end, insertion.text, "", owner)
             }
-            if (owns(owner)) clearCandidates()
+            if (owns(owner)) {
+                typingDiagnostic(if (accepted) DiagnosticMetric.INSERTION_EXACT_DELETE_APPLIED else DiagnosticMetric.INSERTION_EXACT_DELETE_REJECTED)
+                clearCandidates()
+            }
             return
         }
         // A terminal can drain its editable buffer as soon as composition finishes.
@@ -1537,12 +1561,18 @@ class TypingSession(
         if (!selection.canResume(cursor, cursor) || !owns(owner) ||
             !verifiedSpan(editor, cursor - previous.length, previous, cursor, false) || !owns(owner) ||
             writableConnection() !== editor) {
-            if (owns(owner)) clearCandidates()
+            if (owns(owner)) {
+                typingDiagnostic(DiagnosticMetric.AUTO_UNDO_VERIFICATION_FAILED)
+                clearCandidates()
+            }
             return true
         }
         if (composing.isNotEmpty() && !finishWord(owner = owner)) return true
         if (!owns(owner) || writableConnection() !== editor || !replaceExactRecentSuffix(editor, cursor, previous, original, owner)) {
-            if (owns(owner)) clearCandidates()
+            if (owns(owner)) {
+                typingDiagnostic(DiagnosticMetric.AUTO_UNDO_VERIFICATION_FAILED)
+                clearCandidates()
+            }
             return true
         }
         if (!owns(owner)) return true
@@ -1551,6 +1581,7 @@ class TypingSession(
         if (!owns(owner)) return true
         currentCandidates = redo
         completedCorrection = CompletedCorrection(original, "", original, selection.cursorEnd, exact = true)
+        typingDiagnostic(DiagnosticMetric.AUTO_UNDO_APPLIED)
         observer.autoCapitalize(false)
         if (owns(owner)) refreshDictionaryOffer(force = true)
         return true

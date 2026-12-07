@@ -645,9 +645,18 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
     override fun resizeGestureEnabled() = (searching || editorPolicy.editingGestures) && symbols == 0
 
     override fun trackpadGestureEnabled(): Boolean {
-        val allowed = fieldGesture(FieldGesture.TRACKPAD)
+        val decision = if (searching) FieldGestureDecision.ALLOWED
+            else fieldPreferences.gestureDecision(FieldGesture.TRACKPAD, editorPolicy)
+        val allowed = decision == FieldGestureDecision.ALLOWED
         if (diagnosticTrackpadEligible()) {
+            Diagnostics.record(if (editorPolicy.classless) DiagnosticMetric.TRACKPAD_HOLD_CLASSLESS else DiagnosticMetric.TRACKPAD_HOLD_RICH)
             Diagnostics.record(if (allowed) DiagnosticMetric.TRACKPAD_HOLD_ALLOWED else DiagnosticMetric.TRACKPAD_HOLD_DENIED)
+            when (decision) {
+                FieldGestureDecision.RAW_LITERAL_MODE -> Diagnostics.record(DiagnosticMetric.TRACKPAD_HOLD_DENIED_RAW_MODE)
+                FieldGestureDecision.DISABLED_SETTING -> Diagnostics.record(DiagnosticMetric.TRACKPAD_HOLD_DENIED_SETTING)
+                FieldGestureDecision.UNAVAILABLE_FIELD -> Diagnostics.record(DiagnosticMetric.TRACKPAD_HOLD_DENIED_FIELD)
+                FieldGestureDecision.ALLOWED -> Unit
+            }
             Diagnostics.checkpointNow()
         }
         return allowed
