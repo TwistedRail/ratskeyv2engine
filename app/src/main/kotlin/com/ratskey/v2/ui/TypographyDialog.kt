@@ -31,6 +31,12 @@ internal fun showTypographyDialog(context: Context, prefs: SharedPreferences, on
             setBackgroundColor(chrome.contentSurface)
             setPadding(dp(16), dp(8), dp(16), dp(16))
         }
+    content.addView(TextView(context).apply {
+        text = context.getString(R.string.settings_typography_defaults_note)
+        textSize = 13f
+        setTextColor(chrome.mutedText)
+        setPadding(0, dp(4), 0, dp(10))
+    })
     val sample =
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL

@@ -3,20 +3,24 @@ package com.ratskey.v2.test
 import android.accessibilityservice.AccessibilityService
 import android.app.Instrumentation
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import com.ratskey.v2.R
 import com.ratskey.v2.data.ThemeStore
+import com.ratskey.v2.ui.KeyboardHeightPolicy
 import com.ratskey.v2.ui.SetupActivity
+import com.ratskey.v2.ui.heightLabel
 import com.ratskey.v2.ui.settings.designsystem.SettingsTokens
 
-/** Drives the dashboard theme mode and accent chooser through their real visible controls. */
+/** Drives the dashboard theme mode, appearance routes, and accent chooser through visible controls. */
 internal object SettingsAppearanceAudit {
     fun run(instrumentation: Instrumentation, report: StringBuilder) {
         val context = instrumentation.targetContext
         val prefs = context.getSharedPreferences("keyboard_preferences", 0)
-        val keys = arrayOf(SettingsTokens.DARK_MODE, SettingsTokens.CUSTOM_ACCENT, SettingsTokens.FOLLOW_THEME_ACCENT)
+        val keys = arrayOf(SettingsTokens.DARK_MODE, SettingsTokens.CUSTOM_ACCENT, SettingsTokens.FOLLOW_THEME_ACCENT,
+            KeyboardHeightPolicy.PORTRAIT_KEY, KeyboardHeightPolicy.LANDSCAPE_KEY, "picker_density")
         val initial = prefs.all.filterKeys { it in keys }
         val beforeTheme = ThemeStore(context).active()
         val ui = Ui(instrumentation)
@@ -46,6 +50,41 @@ internal object SettingsAppearanceAudit {
             check(SettingsTokens.forContext(context).isDark)
 
             ui.click(label(R.string.appearance_title))
+            val themeRowLabel = context.getString(R.string.settings_theme_profiles_description, beforeTheme.name)
+            ui.await("theme profile row shows active theme") { ui.visible(themeRowLabel) }
+            check(!ui.visible(label(R.string.preview_sample_keyboard_appearance))) {
+                "Unrelated full keyboard preview still appears on Appearance"
+            }
+            check(!ui.visiblePrefix(label(R.string.symbol_density))) { "Duplicate density row remains" }
+            ui.click(themeRowLabel)
+            ui.await("theme profile gallery opened") { ui.visible(label(R.string.theme_library_subtitle)) }
+            automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            ui.await("returned to Appearance") { ui.visible(themeRowLabel) }
+
+            val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val heightKey = KeyboardHeightPolicy.preferenceKey(landscape)
+            val oppositeKey = KeyboardHeightPolicy.preferenceKey(!landscape)
+            prefs.edit().putInt(heightKey, KeyboardHeightPolicy.SMALLEST)
+                .putInt(oppositeKey, 2).putString("picker_density", "comfortable").commit()
+            fun heightRow(level: Int) =
+                context.getString(R.string.settings_keyboard_height_description, context.heightLabel(level))
+            // The row must be actionable even at the smallest (formerly disabled) step.
+            ui.click(heightRow(KeyboardHeightPolicy.SMALLEST))
+            ui.await("orientation-specific height page opened") {
+                ui.visible(label(if (landscape) R.string.settings_height_landscape else R.string.settings_height_portrait))
+            }
+            check(ui.visible(label(R.string.preview_sample_keyboard_appearance))) { "Height preview is missing" }
+            for (level in listOf(1, 2, 3, 0, 2)) {
+                ui.click(context.heightLabel(level))
+                ui.await("manual keyboard height selection $level") { prefs.getInt(heightKey, -1) == level }
+                ui.await("selected height control $level") { ui.selected(context.heightLabel(level)) }
+                check(prefs.getInt(oppositeKey, -1) == 2) { "Height selection changed the opposite orientation" }
+                check(prefs.getString("picker_density", "") == "comfortable") { "Removed density row changed legacy preference" }
+            }
+            automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            ui.await("updated height subtitle on return") { ui.visible(heightRow(2)) }
+            report.appendLine("PASS Appearance theme profile row navigates to gallery; dedicated height page selects all four steps, preserves opposite orientation/density and refreshes the subtitle")
+
             ui.click(label(R.string.settings_accent_custom))
             ui.edit("ABCDE0")
             ui.click(label(R.string.action_cancel))
@@ -101,6 +140,14 @@ internal object SettingsAppearanceAudit {
             listOfNotNull(node.text, node.contentDescription).any {
                 it.toString().equals(label, ignoreCase = true) || it.toString().startsWith("$label,", ignoreCase = true)
             }
+
+        fun visible(label: String) = nodes().any { matches(it, label) }
+
+        fun visiblePrefix(label: String) = nodes().any { node ->
+            listOfNotNull(node.text, node.contentDescription).any { it.toString().startsWith(label, ignoreCase = true) }
+        }
+
+        fun selected(label: String) = nodes().any { matches(it, label) && it.isSelected }
 
         fun await(description: String, predicate: () -> Boolean) {
             val deadline = SystemClock.uptimeMillis() + 15_000

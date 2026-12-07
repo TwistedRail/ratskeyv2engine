@@ -9,6 +9,7 @@ import android.widget.ScrollView
 import com.ratskey.v2.R
 import com.ratskey.v2.ui.settings.about.AboutSettingsPage
 import com.ratskey.v2.ui.settings.appearance.AppearanceSettingsPage
+import com.ratskey.v2.ui.settings.appearance.KeyboardHeightSettingsPage
 import com.ratskey.v2.ui.settings.designsystem.SettingsChrome
 import com.ratskey.v2.ui.settings.designsystem.SettingsIcon
 import com.ratskey.v2.ui.settings.designsystem.SettingsTokens
@@ -23,6 +24,7 @@ class SettingsCategoryActivity : Activity() {
         LANGUAGE(R.string.settings_language_layout, R.string.settings_category_language_note, SettingsIcon.GLOBE),
         TYPING(R.string.settings_category_typing, R.string.settings_category_typing_note, SettingsIcon.TYPING),
         APPEARANCE(R.string.appearance_title, R.string.settings_category_appearance_note, SettingsIcon.PALETTE),
+        HEIGHT(R.string.settings_keyboard_height_title, R.string.settings_keyboard_height_page_note, SettingsIcon.PALETTE),
         FEEDBACK(R.string.settings_category_feedback, R.string.settings_category_feedback_note, SettingsIcon.FEEDBACK),
         SYSTEM(R.string.settings_category_system, R.string.settings_category_system_note, SettingsIcon.SYSTEM),
         ABOUT(R.string.settings_about_title, R.string.settings_about_note, SettingsIcon.ABOUT),
@@ -60,6 +62,7 @@ class SettingsCategoryActivity : Activity() {
             Category.LANGUAGE -> LanguageSettingsPage(this, chrome, body)
             Category.TYPING -> TypingSettingsPage(this, chrome, body)
             Category.APPEARANCE -> AppearanceSettingsPage(this, chrome, body)
+            Category.HEIGHT -> KeyboardHeightSettingsPage(this, chrome, body)
             Category.FEEDBACK -> FeedbackSettingsPage(this, chrome, body)
             Category.SYSTEM -> SystemSettingsPage(this, chrome, body)
             Category.ABOUT -> AboutSettingsPage(this, chrome, body)

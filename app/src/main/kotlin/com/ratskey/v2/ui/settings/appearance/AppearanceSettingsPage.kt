@@ -4,10 +4,12 @@ import android.app.Activity
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
-import android.widget.Button
+import android.view.Gravity
 import android.view.View
 import java.util.Locale
+import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.TextView
 import com.ratskey.v2.R
 import com.ratskey.v2.data.ThemeStore
 import com.ratskey.v2.layout.KeyboardSelection
@@ -16,6 +18,7 @@ import com.ratskey.v2.ui.KeyboardHeightPolicy
 import com.ratskey.v2.ui.KeyboardTypography
 import com.ratskey.v2.ui.ThemeManagerActivity
 import com.ratskey.v2.ui.heightLabel
+import com.ratskey.v2.ui.settings.SettingsCategoryActivity
 import com.ratskey.v2.ui.settings.SettingsPage
 import com.ratskey.v2.ui.settings.appearance.preview.KeyboardPreviewCache
 import com.ratskey.v2.ui.settings.appearance.preview.KeyboardPreviewView
@@ -32,46 +35,62 @@ internal class AppearanceSettingsPage(
     private val layouts = LayoutRepository(activity)
     private val selection = KeyboardSelection(prefs, layouts)
     private lateinit var preview: KeyboardPreviewView
-    private lateinit var themeButton: Button
-    private lateinit var densityButton: Button
+    private lateinit var themeRow: LinearLayout
+    private lateinit var themeName: TextView
     private lateinit var heightButton: Button
     private var resumed = false
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         activity.runOnUiThread {
             if (resumed && !activity.isDestroyed) {
-                if (KeyboardSelection.isSelectionPreference(key)) refreshTheme()
-                if (key == "picker_density" || KeyboardHeightPolicy.isPreference(key)) refreshSizing()
-                if (KeyboardTypography.isPreference(key)) refreshTheme()
+                if (KeyboardSelection.isSelectionPreference(key) ||
+                    KeyboardHeightPolicy.isPreference(key) ||
+                    KeyboardTypography.isPreference(key)) refreshTheme()
             }
         }
     }
 
     override fun render() {
         val appearance = chrome.card(body)
-        themeButton = button("") {
-            activity.startActivity(Intent(activity, ThemeManagerActivity::class.java))
+        preview = KeyboardPreviewView(activity, KeyboardPreviewCache(activity, layouts), miniature = true).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        densityButton = button("") { chooseDensity() }
+        themeName = chrome.text("", 14f, muted = true).apply { setPadding(0, chrome.dp(4), 0, 0) }
+        val configuration = activity.resources.configuration
+        // Keep the right-side thumbnail in normal layouts; stack only when the
+        // available width or font scale would make the active profile hard to read.
+        val stacked = configuration.screenWidthDp in 1..320 || configuration.fontScale >= 1.3f
+        themeRow = chrome.row().apply {
+            orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = chrome.ripple(chrome.tokens.contentSurface, 0)
+            minimumHeight = chrome.dp(104)
+            setPaddingRelative(chrome.dp(14), chrome.dp(12), chrome.dp(14), chrome.dp(12))
+            isFocusable = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            addView(chrome.column().apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                addView(chrome.text(label(R.string.settings_theme_profiles_title), 17f).apply {
+                    typeface = chrome.typeface(bold = true)
+                    setPadding(0, 0, 0, 0)
+                })
+                addView(themeName)
+            }, if (stacked) LinearLayout.LayoutParams(-1, -2)
+                else LinearLayout.LayoutParams(0, -2, 1f))
+            addView(preview, if (stacked) LinearLayout.LayoutParams(
+                chrome.dp(minOf(160, (configuration.screenWidthDp - 64).coerceAtLeast(48))), -2
+            ).apply { gravity = Gravity.END; topMargin = chrome.gap }
+            else LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = chrome.dp(12) })
+            setOnClickListener { activity.startActivity(Intent(activity, ThemeManagerActivity::class.java)) }
+        }
         heightButton = button("") {
-            prefs.edit().putInt(heightPreferenceKey(), 0).remove(KeyboardHeightPolicy.LEGACY_DP_KEY).apply()
-            refreshSizing()
+            activity.startActivity(SettingsCategoryActivity.intent(activity, SettingsCategoryActivity.Category.HEIGHT))
         }
-        chrome.addRow(appearance, themeButton)
+        chrome.addRow(appearance, themeRow)
         chrome.addRow(appearance, button(label(R.string.settings_keyboard_text_size)) {
             showTypographyDialog(activity, prefs) { refreshTheme() }
         })
-        appearance.addView(chrome.text(label(R.string.settings_appearance_defaults_note), 12f, muted = true))
-        chrome.addRow(appearance, densityButton)
         chrome.addRow(appearance, heightButton)
-        appearance.addView(chrome.text(label(R.string.settings_keyboard_height_note), 13f, muted = true))
 
-        preview = KeyboardPreviewView(activity, KeyboardPreviewCache(activity, layouts)).apply {
-            contentDescription = label(R.string.preview_sample_keyboard_appearance)
-        }
-        body.addView(preview, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = chrome.gap
-            bottomMargin = chrome.gap
-        })
         val chromeCard = chrome.card(body, label(R.string.settings_chrome_heading))
         val follow = prefs.getBoolean(SettingsTokens.FOLLOW_THEME_ACCENT, false)
         val custom = prefs.getInt(SettingsTokens.CUSTOM_ACCENT, SettingsTokens.DEFAULT_ACCENT) or 0xff000000.toInt()
@@ -119,48 +138,28 @@ internal class AppearanceSettingsPage(
         chromeCard.addView(chrome.text(label(R.string.settings_accent_custom_note), 13f, muted = true))
 
         refreshTheme()
-        refreshSizing()
     }
 
     private fun heightPreferenceKey() = KeyboardHeightPolicy.preferenceKey(
         activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
     )
 
-    private fun refreshSizing() {
-        val comfortable = prefs.getString("picker_density", "compact") == "comfortable"
-        densityButton.text = activity.getString(R.string.settings_symbol_density_value,
-            label(if (comfortable) R.string.density_comfortable else R.string.density_compact))
-        val step = KeyboardHeightPolicy.normalize(prefs.getInt(heightPreferenceKey(), 0))
-        heightButton.text = if (step > 0) activity.getString(R.string.settings_reset_height, activity.heightLabel(step))
-            else label(R.string.settings_height_smallest)
-        heightButton.isEnabled = step > 0
-        heightButton.alpha = if (step > 0) 1f else .8f
-        refreshTheme()
-    }
-
-    private fun chooseDensity() {
-        val comfortable = prefs.getString("picker_density", "compact") == "comfortable"
-        chrome.choose(label(R.string.symbol_density),
-            listOf(label(R.string.settings_compact_more_items), label(R.string.settings_comfortable_larger_targets)),
-            if (comfortable) 1 else 0) { index ->
-            prefs.edit().putString("picker_density", if (index == 1) "comfortable" else "compact").apply()
-            refreshSizing()
-        }
-    }
-
     private fun refreshTheme() {
         val active = themes.active()
         val state = selection.current()
+        val step = KeyboardHeightPolicy.normalize(prefs.getInt(heightPreferenceKey(), 0))
         preview.show(active, state, KeyboardTypography.read(prefs, active.appearance.typography),
-            prefs.getInt(heightPreferenceKey(), 0))
-        themeButton.text = activity.getString(R.string.settings_theme_profiles_value, active.name)
+            step)
+        themeName.text = active.name
+        themeRow.contentDescription = activity.getString(R.string.settings_theme_profiles_description, active.name)
+        heightButton.text = activity.getString(R.string.settings_keyboard_height_value, activity.heightLabel(step))
+        heightButton.contentDescription = activity.getString(R.string.settings_keyboard_height_description, activity.heightLabel(step))
     }
 
     override fun resume() {
         resumed = true
         prefs.registerOnSharedPreferenceChangeListener(listener)
         refreshTheme()
-        refreshSizing()
     }
 
     override fun pause() {

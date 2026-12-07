@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_theme_profiles_title">"Theme profiles"</string>
+    <string name="settings_theme_profiles_description">"Theme profiles, %1$s"</string>
+    <string name="settings_keyboard_height_title">"Keyboard height"</string>
+    <string name="settings_keyboard_height_value">"Keyboard height · %1$s  ›"</string>
+    <string name="settings_keyboard_height_description">"Keyboard height, %1$s"</string>
+    <string name="settings_height_portrait">"Portrait keyboard"</string>
+    <string name="settings_height_landscape">"Landscape keyboard"</string>
+    <string name="settings_keyboard_height_page_note">"Choose the height for this orientation. Rotate your device to set the other orientation separately."</string>
+    <string name="settings_typography_defaults_note">"These device-wide text sizes apply to themes that inherit defaults. Edit individual overrides in Theme profiles."</string>
+</resources>

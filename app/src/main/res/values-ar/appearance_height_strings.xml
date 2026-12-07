@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_theme_profiles_title">"ملفات السمات"</string>
+    <string name="settings_theme_profiles_description">"ملفات السمات، %1$s"</string>
+    <string name="settings_keyboard_height_title">"ارتفاع لوحة المفاتيح"</string>
+    <string name="settings_keyboard_height_value">"ارتفاع لوحة المفاتيح · %1$s  ‹"</string>
+    <string name="settings_keyboard_height_description">"ارتفاع لوحة المفاتيح، %1$s"</string>
+    <string name="settings_height_portrait">"لوحة المفاتيح في الوضع العمودي"</string>
+    <string name="settings_height_landscape">"لوحة المفاتيح في الوضع الأفقي"</string>
+    <string name="settings_keyboard_height_page_note">"اختر الارتفاع لهذا الاتجاه. أدر جهازك لضبط الاتجاه الآخر بشكل منفصل."</string>
+    <string name="settings_typography_defaults_note">"تنطبق أحجام النص على مستوى الجهاز على السمات التي ترث الإعدادات الافتراضية. عدّل أحجام كل سمة في ملفات السمات."</string>
+</resources>
