@@ -36,6 +36,31 @@ class SwipeEvaluationLedgerTest {
         assertNull(ledger.at(2))
     }
 
+    @Test fun retainsBoundedDistinctAlternativesAndAcceptedWord() {
+        val ledger = SwipeEvaluationLedger()
+        val candidates = (0..100).map { WordCandidate("word$it", 100 - it, it) }
+        val entry = ledger.add(0, "word100", candidates, 0L, swipe = false)!!
+        assertEquals(16, entry.alternatives.size)
+        assertTrue(entry.alternatives.any { it.word == "word100" })
+        assertFalse(entry.swipe)
+        val oversize = "a".repeat(129)
+        assertNull(ledger.add(10, oversize, candidates, 0L))
+        val filtered = ledger.add(20, "car", words + WordCandidate(oversize, 0, 3), 0L)!!
+        assertEquals(words, filtered.alternatives)
+    }
+
+    @Test fun heavilyEditedHistoryEvictsAndClearsDeterministically() {
+        val ledger = SwipeEvaluationLedger()
+        repeat(1000) { index -> ledger.add(index * 4, "car", words, 0L) }
+        assertNull(ledger.at(935 * 4 + 1))
+        assertNotNull(ledger.at(936 * 4 + 1))
+        assertNotNull(ledger.at(999 * 4 + 1))
+        repeat(1000) { ledger.edit(0, 0, 1) }
+        assertNotNull(ledger.at(999 * 4 + 1001))
+        ledger.clear()
+        assertTrue(ledger.isEmpty)
+    }
+
     @Test fun boundsAndAdjacentWordRanges() {
         val ledger = SwipeEvaluationLedger(2)
         ledger.add(0, "car", words, 5L)

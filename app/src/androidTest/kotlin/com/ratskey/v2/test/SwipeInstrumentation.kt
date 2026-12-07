@@ -43,6 +43,8 @@ class SwipeInstrumentation : Instrumentation() {
     private var galleryAuditOnly = false
     private var settingsAppearanceAuditOnly = false
     private var trackpadAuditOnly = false
+    private var phase1TypingAuditOnly = false
+    private var phase1ResourceSoakOnly = false
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -66,6 +68,8 @@ class SwipeInstrumentation : Instrumentation() {
         galleryAuditOnly = arguments?.getString("galleryAuditOnly") == "true"
         settingsAppearanceAuditOnly = arguments?.getString("settingsAppearanceAuditOnly") == "true"
         trackpadAuditOnly = arguments?.getString("trackpadAuditOnly") == "true"
+        phase1TypingAuditOnly = arguments?.getString("phase1TypingAuditOnly") == "true"
+        phase1ResourceSoakOnly = arguments?.getString("phase1ResourceSoakOnly") == "true"
         start()
     }
 
@@ -82,6 +86,11 @@ class SwipeInstrumentation : Instrumentation() {
 
     override fun onStart() {
         try {
+            if (phase1TypingAuditOnly || phase1ResourceSoakOnly) {
+                runOnMainSync { report.appendLine(Phase1TypingAudit.run(targetContext, resourceSoak = phase1ResourceSoakOnly)) }
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\n$report") })
+                return
+            }
             if (trackpadAuditOnly) {
                 runOnMainSync { report.appendLine(TrackpadSelectionAudit.run(targetContext)) }
                 finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\n$report") })
@@ -152,6 +161,7 @@ class SwipeInstrumentation : Instrumentation() {
             runOnMainSync { SearchQueryAudit.run(targetContext) }
             report.appendLine("PASS isolated search InputConnection composition, selection, deletion and closure")
             runAdaptiveRankingAudit()
+            runOnMainSync { report.appendLine(Phase1TypingAudit.run(targetContext)) }
             runDictionarySaveAudit()
             SymbolHistoryAudit.run(this)
             report.appendLine("PASS live symbol history permission across picker privacy changes")
@@ -573,6 +583,30 @@ class SwipeInstrumentation : Instrumentation() {
                 }
                 await("chosen typed correction") { text(normal) == "$correctionAlternative " }
                 report.appendLine("PASS alternate typed-word candidate: $correctionAlternative")
+            }
+            // Live touch path: capture automatic versus user Shift in the actual keyboard view.
+            val previousCap = settings.getBoolean("auto_cap", false)
+            val previousCorrect = settings.getBoolean("auto_correct", true)
+            try {
+                settings.edit().putBoolean("auto_cap", true).putBoolean("auto_correct", false).commit()
+                focus(activity, password)
+                runOnMainSync { normal.setText("") }
+                focus(activity, normal)
+                waitForKeyboard()
+                "hello ".forEach { normalTap(it.code) }
+                await("automatic capitalization before Backspace") { text(normal) == "Hello " }
+                normalTap(-5)
+                await("undo automatic capitalization") { text(normal) == "hello" && findCandidate("Hello") != null }
+                await("redo automatic capitalization") {
+                    findCandidate("Hello")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                }
+                await("undo the undo") { text(normal) == "Hello" }
+                report.appendLine("PASS live automatic capitalization undo and candidate redo")
+            } finally {
+                settings.edit().putBoolean("auto_cap", previousCap).putBoolean("auto_correct", previousCorrect).commit()
+                focus(activity, password)
+                focus(activity, normal)
+                waitForKeyboard()
             }
             runOnMainSync { normal.setText("") }
             SystemClock.sleep(200)

@@ -62,6 +62,8 @@ class TypingSession(
         }
     private var composing = ""
     private var manualComposition = false
+    // An explicitly edited prefix may not be replaced by hybrid recognition.
+    private var compositionWasEdited = false
     private var compositionAccepted = false
     private var explicitAlternate = false
     private var compositionNeedsRestore = false
@@ -76,6 +78,12 @@ class TypingSession(
         val inputType: Int,
     )
 
+    // Ephemeral binding for one synchronous swipe operation; the identity object
+    // changes on begin even if the same field/connection is re-used by Android.
+    private data class EditOwner(val connection: InputConnection, val identity: EditorIdentity)
+    private fun owns(owner: EditOwner?): Boolean = owner == null ||
+        (identity === owner.identity && activeConnection() === owner.connection)
+
     private var identity: EditorIdentity? = null
     private var editorConnection: InputConnection? = null
     private fun activeConnection(): InputConnection? =
@@ -86,10 +94,11 @@ class TypingSession(
 
     // Recovery is attempted only at a new user action, not a second step of the
     // failed gesture. Finalization does not retransmit any buffered IME text.
-    private fun readyForEdit(): Boolean {
+    private fun readyForEdit(owner: EditOwner? = null): Boolean {
+        if (!owns(owner)) return false
         val editor = activeConnection() ?: return false
         if (!compositionUncertain) return true
-        if (!remoteAccepted(editor::finishComposingText) || activeConnection() !== editor) return false
+        if (!remoteAccepted(editor::finishComposingText) || activeConnection() !== editor || !owns(owner)) return false
         compositionUncertain = false
         selection.acceptUnknownUpdate()
         return true
@@ -120,7 +129,28 @@ class TypingSession(
         val delimiter: String,
         val literalWord: String? = null,
         val cursor: Int = -1,
+        val undoOriginal: String? = null,
+        val swipe: Boolean = false,
+        val exact: Boolean = false,
     )
+
+    // The only extra transient edit records: casing provenance for the current word,
+    // and an exact span for a directly preceding swipe insertion. Neither stores a
+    // connection, trace, editor snapshot or persisted text.
+    private data class AutoCaseChange(val offset: Int, val length: Int, val original: String)
+    private val autoCaseChanges = mutableListOf<AutoCaseChange>()
+    private var swipeAutomaticOriginal: String? = null
+    private sealed interface RecentSwipeInsertion
+    private data class SwipeInsertion(val start: Int, val text: String) : RecentSwipeInsertion {
+        val end get() = start + text.length
+    }
+    // Do not fall back to destructive whole-word deletion for a just-inserted
+    // swipe whose exact range could not be confirmed by the host.
+    private data object UnverifiedInsertion : RecentSwipeInsertion
+    private var recentInsertion: RecentSwipeInsertion? = null
+
+    private data class SwipeAnchor(val start: Int?, val leading: String, val trailingSpace: Boolean)
+
 
     private data class SaveTarget(
         val offer: DictionaryWordOffer,
@@ -131,6 +161,7 @@ class TypingSession(
         val delimiter: String,
     )
     private var completedCorrection: CompletedCorrection? = null
+    private var undoAlternatives = emptyList<WordCandidate>()
     private var saveTarget: SaveTarget? = null
     private var saveSerial = 0L
     private var pendingDictionarySave: Long? = null
@@ -164,6 +195,7 @@ class TypingSession(
     }
 
     fun updateTypingPreferences(value: TypingPreferences, applyModeChange: Boolean = true) {
+        if (typingPreferences != value) cancelImmediateEdit()
         val reset = typingPreferences.adaptiveResetRevision != value.adaptiveResetRevision
         val rankingChanged = reset || typingPreferences.adaptiveWordRanking != value.adaptiveWordRanking
         if (reset) {
@@ -223,6 +255,9 @@ class TypingSession(
 
     /** Resume only a verified normal editor; never carry state across password boundaries. */
     fun resume(info: EditorInfo, language: Language): Boolean {
+        // Every authoritative lifecycle rebind invalidates old in-flight edit
+        // bindings, even if the same editor identity and wrapper are reused.
+        identity = identity?.copy()
         trackpad.end()
         clearLedger()
         // Restarted or reconfigured editors must not finalize older preference events.
@@ -308,7 +343,8 @@ class TypingSession(
      * Some editors drop their composing span during a restart despite retaining the text. Restore a
      * verified span before replacing it, never append a second copy of the prefix.
      */
-    private fun reconcileComposition(replaceCompleted: Boolean = false) {
+    private fun reconcileComposition(replaceCompleted: Boolean = false, owner: EditOwner? = null) {
+        if (!owns(owner)) return
         if (!compositionNeedsRestore || policy.literal || (swipeComplete && !replaceCompleted))
             return
         compositionNeedsRestore = false
@@ -320,7 +356,11 @@ class TypingSession(
         val spanMatches = if (policy.classless)
             runCatching { editor.getTextBeforeCursor(composing.length, 0)?.toString() == composing }.getOrDefault(false)
         else verifiedSpan(editor, start, composing, end, boundaries = false)
-        if (!spanMatches || activeConnection() !== editor || !remoteAccepted { editor.setComposingRegion(start, end) }) {
+        if (!owns(owner)) return
+        val restored = spanMatches && activeConnection() === editor &&
+            remoteAccepted { editor.setComposingRegion(start, end) }
+        if (!owns(owner)) return
+        if (!restored) {
             // A missing/changed span is not permission to replace unrelated text.
             uncertainComposition()
         }
@@ -338,6 +378,7 @@ class TypingSession(
     /** The framework already finalized composition when temporarily hiding the view. */
     fun discardHiddenComposition() {
         selection.finishComposition()
+        clearLedger()
         clearLocal()
     }
 
@@ -357,6 +398,11 @@ class TypingSession(
 
     private fun clearLedger() {
         ledger.clear()
+        recentInsertion = null
+        undoAlternatives = emptyList()
+        autoCaseChanges.clear()
+        swipeAutomaticOriginal = null
+        completedCorrection = completedCorrection?.copy(undoOriginal = null)
         evaluationCandidates = emptyList()
         recallOnCursorAck = false
         if (recalled != null) clearCandidates()
@@ -369,7 +415,11 @@ class TypingSession(
         evaluationCandidates = emptyList()
         recallOnCursorAck = false
         composing = ""
+        autoCaseChanges.clear()
+        swipeAutomaticOriginal = null
+        recentInsertion = null
         manualComposition = false
+        compositionWasEdited = false
         compositionAccepted = false
         explicitAlternate = false
         compositionNeedsRestore = false
@@ -391,6 +441,7 @@ class TypingSession(
 
     private fun completedCorrectionsReset() {
         completedCorrection = null
+        undoAlternatives = emptyList()
         saveTarget = null
         pendingDictionarySave = null
     }
@@ -440,44 +491,95 @@ class TypingSession(
     }
 
     fun batch(batch: TouchBatch) {
-        if (!readyForEdit()) return
+        val owner = EditOwner(activeConnection() ?: return, identity ?: return)
+        if (!readyForEdit(owner) || !owns(owner)) return
         run {
-            reconcileComposition()
-            if (writableConnection() == null) return@run
+            reconcileComposition(owner = owner)
+            if (!owns(owner) || writableConnection() !== owner.connection) return@run
             if (!policy.literal && batch.gesture && batch.traces.isNotEmpty()) {
-                if (!prepareNextWord()) return@run
-                val input = (traces + batch.traces).distinctBy { it.tag }
+                // Preserve the established hybrid tap-then-swipe gesture only for a
+                // pristine manual composition. A partially deleted word is now an
+                // insertion boundary; concurrently emitted taps still participate
+                // because the touch batch contains those exact trace objects.
+                val freshHybrid = manualComposition && !compositionWasEdited && !explicitAlternate &&
+                    composing.isNotEmpty() && traces.size == composing.codePointCount(0, composing.length)
+                val input = (if (freshHybrid) traces + batch.traces else batch.traces).distinctBy { it.tag }
+                val firstTrace = input.minByOrNull { it.startTime }
+                val firstTap = batch.taps.firstOrNull { it.trace === firstTrace }
+                val firstAutomatic = firstTap?.automaticCapital == true ||
+                    (traces.firstOrNull() === firstTrace && autoCaseChanges.firstOrNull()?.offset == 0)
+                val anyExplicitCapital = batch.taps.any { it.capital && !it.automaticCapital }
                 recognize({ it.analyze(input) }) { result ->
+                    if (!owns(owner) || writableConnection() !== owner.connection) return@recognize
                     val raw = result?.candidates.orEmpty()
                     val lang = language?.code.orEmpty()
                     val revision = adaptive.revision
                     val choices = adaptive.rank(lang, raw, adaptiveEligible)
+                    if (!owns(owner) || writableConnection() !== owner.connection) return@recognize
                     if (choices.isNotEmpty()) {
+                        val anchor = prepareSwipe(input, freshHybrid, owner) ?: return@recognize
+                        if (!owns(owner) || writableConnection() !== owner.connection) return@recognize
                         completedCorrectionsReset()
                         composing = choices.first().word
                         manualComposition = false
-                        val composed = composeText(composing)
-                        if (!composed) {
-                            selection.finishComposition()
-                            clearLocal()
-                            return@run
-                        }
+                        compositionWasEdited = false
+                        autoCaseChanges.clear()
+                        val automaticOriginal = if (recallEligible && firstAutomatic && !anyExplicitCapital &&
+                            firstTrace?.capitalStart == true && composing.length <= SwipeEvaluationLedger.MAX_WORD) {
+                            val locale = language?.rules?.locale ?: java.util.Locale.ROOT
+                            val uncapitalized = if (input.all { it.capitalEnd }) composing.lowercase(locale)
+                            else composing.replaceFirstChar { it.lowercase(locale) }
+                            uncapitalized.takeIf { it != composing && it.length <= SwipeEvaluationLedger.MAX_WORD }
+                        } else null
+                        val composed = composeText(composing, owner)
+                        if (!composed || !owns(owner)) return@recognize
+                        swipeAutomaticOriginal = automaticOriginal
                         adaptive.start(lang, composing, adaptiveEligible, revision)
+                        if (!owns(owner)) return@recognize
                         swipeComplete = true
                         pendingSpace = if (formatting.spaceAfterSwipe) PendingSpace.SWIPE else null
                         traces.clear()
                         currentCandidates = choices
                         rawSwipeCandidates = raw
-                        evaluationCandidates = if (composed && recallEligible) raw else emptyList()
+                        evaluationCandidates = if (recallEligible) raw else emptyList()
                         evaluationRevision = revision
-                        publishCandidates(choices, null)
+                        val word = composing
+                        // When inserting before an existing word, the separating
+                        // space must be real rather than deferred until the next tap.
+                        // Keep the candidate strip actionable even after committing it.
+                        var trailing = ""
+                        if (anchor.trailingSpace) {
+                            val wordStart = selection.compositionOrigin
+                            if (!finishWord(owner = owner) || !owns(owner) || !commitText(" ", owner)) return@recognize
+                            trailing = " "
+                            rememberCompletedWord(wordStart, word, trailing, choices, revision, swipe = true, owner = owner)
+                            if (!owns(owner)) return@recognize
+                            currentCandidates = choices
+                            completedCorrection = CompletedCorrection(word, trailing, null,
+                                selection.cursorEnd, automaticOriginal, swipe = true, exact = true)
+                        }
+                        val editor = writableConnection()
+                        val inserted = anchor.leading + word + trailing
+                        if (recallEligible) {
+                            val insertion = if (anchor.start != null && editor != null && inserted.length <= SwipeEvaluationLedger.MAX_WORD + 2 &&
+                                selection.canResume(selection.cursorEnd, selection.cursorEnd) &&
+                                verifiedSpan(editor, anchor.start, inserted, selection.cursorEnd, boundaries = false) &&
+                                anchor.start.toLong() + inserted.length == selection.cursorEnd.toLong() && writableConnection() === editor)
+                                SwipeInsertion(anchor.start, inserted)
+                            else UnverifiedInsertion
+                            if (!owns(owner) || writableConnection() !== owner.connection) return@recognize
+                            recentInsertion = insertion
+                        }
+                        if (owns(owner)) publishCandidates(choices, null)
                     } else {
-                        // A failed swipe never invents a dictionary word.
-                        batch.taps.filter { it.trace?.keys?.size == 1 }.forEach(::tap)
+                        // A failed swipe never invents a dictionary word. Do not
+                        // duplicate taps already emitted in this touch batch.
+                        batch.taps.filter { tap -> tap.trace?.keys?.size == 1 &&
+                            traces.none { it === tap.trace } }.forEach { event -> if (owns(owner)) tap(event) }
                     }
                 }
             } else {
-                batch.taps.forEach(::tap)
+                batch.taps.forEach { event -> if (owns(owner)) tap(event) }
             }
         }
     }
@@ -493,7 +595,9 @@ class TypingSession(
                 if (code < 0 || !Character.isValidCodePoint(code)) return
                 val value = if (tap.capital) Character.toUpperCase(code) else code
                 val char = String(Character.toChars(value))
-                insert(char, tap.trace)
+                val original = if (tap.automaticCapital && tap.capital && value != code && recallEligible && formatting.capitalize)
+                    String(Character.toChars(code)) else null
+                insert(char, tap.trace, original)
             }
         }
     }
@@ -583,7 +687,8 @@ class TypingSession(
         return true
     }
 
-    private fun insert(value: String, trace: GestureTrace?) {
+    private fun insert(value: String, trace: GestureTrace?, automaticOriginal: String? = null) {
+        recentInsertion = null
         if (writableConnection() == null) return
         if (policy.literal) {
             commitText(value)
@@ -595,6 +700,8 @@ class TypingSession(
                     (value.length == 1 && composing.isNotEmpty() && value[0] in language?.nonletters.orEmpty()))
         if (wordPart) {
             if (!prepareNextWord()) return
+            if (automaticOriginal != null && composing.length + value.length <= SwipeEvaluationLedger.MAX_WORD)
+                autoCaseChanges.add(AutoCaseChange(composing.length, value.length, automaticOriginal))
             composing += value
             manualComposition = true
             if (trace != null) traces.add(trace)
@@ -614,7 +721,13 @@ class TypingSession(
         } else {
             // Explicit spaces satisfy pending automatic spacing without duplication.
             val typed = composing
+            val origin = selection.compositionOrigin
+            val original = originalManualInput(typed)
             val manual = manualComposition && !swipeComplete && compositionAccepted
+            val priorSwipe = swipeComplete && compositionAccepted
+            val swipeOriginal = swipeAutomaticOriginal
+            val previousCandidates = currentCandidates
+            val revision = adaptive.revision
             val geo = geometry
             val input = traces.toList()
             if (
@@ -628,7 +741,7 @@ class TypingSession(
                 recognize({ it.correct(input, geo, typed) }) { result ->
                     val choices = result?.candidates.orEmpty()
                     if (
-                        formatting.correctTypedWords &&
+                        formatting.correctTypedWords && !compositionWasEdited &&
                             language?.rules?.mapping?.let { DictionaryWordKey.isSwipeable(typed, it) } == true &&
                             !explicitAlternate &&
                             // French source lexicon tokenizes elisions separately; never
@@ -651,33 +764,137 @@ class TypingSession(
                     val delimiterCommitted = commitDelimiter(value)
                     if (!delimiterCommitted) return@recognize
                     currentCandidates = choices
-                    completedCorrection = CompletedCorrection(committed, value,
-                        typed.takeIf { manual && accepted && finished && delimiterCommitted }, selection.cursorEnd)
+                    val literal = typed.takeIf { manual && accepted && finished && delimiterCommitted }
+                    val undo = original?.takeIf { literal != null && recallEligible && value == " " && it != committed }
+                    rememberCompletedWord(origin, committed, value, choices, revision, swipe = false)
+                    completedCorrection = CompletedCorrection(committed, value, literal, selection.cursorEnd, undo)
                     refreshDictionaryOffer(force = true)
                 }
             } else {
                 val finished = finishWord(acceptSwipe = true)
                 val delimiterCommitted = commitDelimiter(value)
                 if (manual && finished && delimiterCommitted) {
-                    completedCorrection = CompletedCorrection(typed, value, typed, selection.cursorEnd)
+                    val undo = original?.takeIf { recallEligible && value == " " && it != typed }
+                    val choices = if (undo != null) listOf(WordCandidate(typed, 0, -1)) else emptyList()
+                    rememberCompletedWord(origin, typed, value, choices + listOfNotNull(
+                        undo?.let { WordCandidate(it, 0, -1) }), revision, swipe = false)
+                    completedCorrection = CompletedCorrection(typed, value, typed, selection.cursorEnd, undo)
                     refreshDictionaryOffer(force = true)
+                } else if (priorSwipe && finished && delimiterCommitted && value == " " && swipeOriginal != null && recallEligible) {
+                    completedCorrection = CompletedCorrection(typed, value, null, selection.cursorEnd,
+                        swipeOriginal, swipe = true)
+                    // Keep original swipe alternatives available to the immediate
+                    // undo without displaying the old strip after a normal delimiter.
+                    undoAlternatives = SwipeEvaluationLedger.boundedCandidates(typed, previousCandidates)
                 }
             }
         }
     }
 
-    private fun prepareNextWord(): Boolean {
-        recallOnCursorAck = false
-        if (recalled != null) clearCandidates()
-        if (swipeComplete && !finishWord(keepSpace = true, acceptSwipe = true)) return false
-        if (pendingSpace != null) {
-            pendingSpace = null
-            if (!commitText(" ")) return false
+    /** Reconstruct only capitalization that was applied automatically by this IME.
+     * Explicit Shift/Caps Lock and deliberately chosen accented letters stay intact. */
+    private fun originalManualInput(typed: String): String? {
+        if (typed.isEmpty() || typed.length > SwipeEvaluationLedger.MAX_WORD) return null
+        if (autoCaseChanges.isEmpty()) return typed
+        val original = StringBuilder(typed)
+        for (change in autoCaseChanges.asReversed()) {
+            if (change.offset + change.length <= original.length)
+                original.replace(change.offset, change.offset + change.length, change.original)
         }
-        return writableConnection() != null
+        return original.toString().takeIf { it.length <= SwipeEvaluationLedger.MAX_WORD }
     }
 
-    private fun finishWord(keepSpace: Boolean = false, acceptSwipe: Boolean = false): Boolean {
+    private fun rememberCompletedWord(
+        start: Int?, word: String, delimiter: String, choices: List<WordCandidate>, revision: Long, swipe: Boolean,
+        owner: EditOwner? = null,
+    ) {
+        if (!owns(owner) || !recallEligible || start == null || choices.isEmpty() || word.length > SwipeEvaluationLedger.MAX_WORD ||
+            revision != adaptive.revision) return
+        val editor = writableConnection() ?: return
+        val cursor = selection.cursorEnd
+        if (start.toLong() + word.length + delimiter.length == cursor.toLong() &&
+            selection.canResume(cursor, cursor) && verifiedSpan(editor, start, word + delimiter, cursor, false) &&
+            writableConnection() === editor && owns(owner)) ledger.add(start, word, choices, revision, swipe)
+    }
+
+    private fun wordEdge(code: Int): Boolean = Character.isLetterOrDigit(code) || DictionaryWordKey.isMark(code) ||
+        (code <= Char.MAX_VALUE.code && code.toChar() in language?.nonletters.orEmpty())
+
+    private fun prepareSwipe(input: List<GestureTrace>, freshHybrid: Boolean, owner: EditOwner): SwipeAnchor? {
+        val editor = owner.connection
+        fun writableOwner() = owns(owner) && writableConnection() === editor
+        if (!writableOwner() || !prepareNextWord(owner) || !writableOwner()) return null
+        // Immediate taps emitted while another finger is still down may already
+        // be composing. Keep only the suffix originating in this exact batch as
+        // replaceable. A separate earlier word/partial prefix is never swept away.
+        if (!freshHybrid && composing.isNotEmpty()) {
+            var matchingSuffix = 0
+            val currentTraces = input.toHashSet() // GestureTrace uses object identity.
+            for (index in traces.indices.reversed()) {
+                if (traces[index] !in currentTraces) break
+                matchingSuffix++
+            }
+            val suffixLength = if (matchingSuffix <= composing.codePointCount(0, composing.length))
+                composing.length - composing.offsetByCodePoints(composing.length, -matchingSuffix) else 0
+            if (suffixLength < composing.length) {
+                val cursor = selection.cursorEnd
+                val suffix = composing.takeLast(suffixLength)
+                if (!finishWord(owner = owner) || !writableOwner()) return null
+                if (suffix.isNotEmpty()) {
+                    val start = cursor - suffix.length
+                    if (!verifiedSpan(editor, start, suffix, cursor, false) || !writableOwner() ||
+                        !remoteAccepted { editor.setComposingRegion(start, cursor) } || !writableOwner()) {
+                        if (owns(owner)) uncertainComposition()
+                        return null
+                    }
+                    selection.restoreComposition(cursor, suffix.length)
+                    composing = suffix
+                    compositionAccepted = true
+                }
+            }
+        }
+        // Spacing is a field formatting preference, not a personalization feature.
+        // Rich private/no-suggestions fields may preserve spacing without retaining
+        // history or undo. Classless/password/search editors keep existing policy.
+        val origin = selection.compositionOrigin ?: selection.cursorEnd
+        if (!writableOwner()) return null
+        if (!hostSession || policy.classless || policy.literal ||
+            !selection.canResume(selection.cursorEnd, selection.cursorEnd)) return SwipeAnchor(null, "", false)
+        val cursorVerified = verifiedCursor(editor, selection.cursorEnd)
+        if (!writableOwner()) return null
+        if (!cursorVerified) return SwipeAnchor(null, "", false)
+        val leading = if (formatting.spaceAfterSwipe && composing.isEmpty() && runCatching {
+            val before = editor.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+            before.isNotEmpty() && wordEdge(before.codePointBefore(before.length))
+        }.getOrDefault(false)) " " else ""
+        if (!writableOwner()) return null
+        val trailing = formatting.spaceAfterSwipe && runCatching {
+            val after = editor.getTextAfterCursor(2, 0)?.toString().orEmpty()
+            after.isNotEmpty() && wordEdge(after.codePointAt(0))
+        }.getOrDefault(false)
+        if (!writableOwner()) return null
+        if (leading.isNotEmpty() && !commitText(leading, owner)) return null
+        if (!writableOwner()) return null
+        return SwipeAnchor(origin.takeIf { recallEligible }, leading, trailing)
+    }
+
+    private fun prepareNextWord(owner: EditOwner? = null): Boolean {
+        if (!owns(owner)) return false
+        recentInsertion = null
+        recallOnCursorAck = false
+        if (recalled != null) clearCandidates()
+        if (!owns(owner)) return false
+        if (swipeComplete && !finishWord(keepSpace = true, acceptSwipe = true, owner = owner)) return false
+        if (!owns(owner)) return false
+        if (pendingSpace != null) {
+            pendingSpace = null
+            if (!commitText(" ", owner)) return false
+        }
+        return owns(owner) && writableConnection() != null
+    }
+
+    private fun finishWord(keepSpace: Boolean = false, acceptSwipe: Boolean = false, owner: EditOwner? = null): Boolean {
+        if (!owns(owner)) return false
         recallOnCursorAck = false
         val editor = activeConnection()
         val word = composing
@@ -693,21 +910,29 @@ class TypingSession(
             (learning || remembering) && editor != null && origin != null &&
             origin + word.length == cursor && selection.canResume(cursor, cursor) &&
             verifiedSpan(editor, origin, word, cursor, boundaries = false)
+        if (!owns(owner)) return false
         val finished = word.isNotEmpty() && editor != null && activeConnection() === editor &&
             remoteAccepted(editor::finishComposingText)
+        if (!owns(owner)) return false
         if (word.isNotEmpty() && !finished && activeConnection() === editor && editor != null)
             compositionUncertain = true
         val accepted = verify && finished && activeConnection() === editor &&
             identity == editorIdentity && language?.code == lang &&
             verifiedSpan(editor!!, origin!!, word, cursor, boundaries = false)
+        if (!owns(owner)) return false
         if (accepted && remembering && recallEligible && evaluationRevision == adaptive.revision)
             ledger.add(origin!!, word, evaluationCandidates, evaluationRevision)
         evaluationCandidates = emptyList()
         if (accepted && learning && adaptiveEligible) adaptive.finish(lang, word, true)
         else adaptive.cancel()
+        if (!owns(owner)) return false
         if (compositionUncertain) selection.acceptUnknownUpdate() else selection.finishComposition()
         composing = ""
+        autoCaseChanges.clear()
+        swipeAutomaticOriginal = null
+        recentInsertion = null
         manualComposition = false
+        compositionWasEdited = false
         compositionAccepted = false
         explicitAlternate = false
         compositionNeedsRestore = false
@@ -716,7 +941,7 @@ class TypingSession(
         swipeComplete = false
         if (!keepSpace) pendingSpace = null
         clearCandidates()
-        return finished
+        return finished && owns(owner)
     }
 
     private fun verifiedWord(editor: InputConnection, word: String): Boolean =
@@ -756,14 +981,18 @@ class TypingSession(
     }
 
     fun choose(candidate: WordCandidate, revision: Long = candidateRevision) {
-        if (revision != candidateRevision || !readyForEdit()) return
+        val exactOwner = if (completedCorrection?.exact == true)
+            EditOwner(activeConnection() ?: return, identity ?: return) else null
+        if (revision != candidateRevision || !readyForEdit(exactOwner) || !owns(exactOwner) ||
+            revision != candidateRevision) return
+        recentInsertion = null
         run {
             recalled?.let {
                 if (candidate in currentCandidates) replaceEvaluation(it, candidate)
                 return@run
             }
-            reconcileComposition(replaceCompleted = true)
-            if (writableConnection() == null) return@run
+            reconcileComposition(replaceCompleted = true, owner = exactOwner)
+            if (!owns(exactOwner) || writableConnection() == null) return@run
             if (policy.literal || candidate !in currentCandidates) return@run
             val editor = activeConnection() ?: return@run
             if (swipeComplete) {
@@ -774,6 +1003,7 @@ class TypingSession(
                     return@run
                 }
                 composing = candidate.word
+                swipeAutomaticOriginal = null // explicit selection is not an automatic change
                 val composed = composeText(composing)
                 adaptive.choose(language?.code.orEmpty(), previous, composing,
                     valid && composed && adaptiveEligible)
@@ -781,17 +1011,24 @@ class TypingSession(
                 val correction = completedCorrection ?: return@run
                 val previous = correction.text + correction.delimiter
                 // A selection change or an app rewrite invalidates the old range.
+                val replacement = candidate.word + correction.delimiter
                 if (!selection.canResume(correction.cursor, correction.cursor) ||
-                    !replaceVerifiedSuffix(editor, correction.cursor, previous, candidate.word + correction.delimiter)) {
-                    clearCandidates()
+                    !(if (correction.exact) exactOwner != null &&
+                        replaceExactRecentSuffix(editor, correction.cursor, previous, replacement, exactOwner)
+                    else replaceVerifiedSuffix(editor, correction.cursor, previous, replacement))) {
+                    if (owns(exactOwner)) clearCandidates()
                     return@run
                 }
+                if (!owns(exactOwner)) return@run
+                rememberCompletedWord(correction.cursor - previous.length, candidate.word, correction.delimiter,
+                    currentCandidates, adaptive.revision, correction.swipe, owner = exactOwner)
             }
-            clearCandidates()
+            if (owns(exactOwner)) clearCandidates()
         }
     }
 
     fun saveTypedWord(offer: DictionaryWordOffer) {
+        recentInsertion = null
         val target = saveTarget ?: return
         if (!readyForEdit() || saveTarget != target) return
         val lang = language ?: return
@@ -927,7 +1164,8 @@ class TypingSession(
         }
         completedCorrectionsReset()
         recalled = entry
-        currentCandidates = adaptive.rank(language?.code.orEmpty(), entry.alternatives, adaptiveEligible)
+        currentCandidates = if (entry.swipe) adaptive.rank(language?.code.orEmpty(), entry.alternatives, adaptiveEligible)
+            else entry.alternatives
         publishCandidates(currentCandidates, null)
     }
 
@@ -967,7 +1205,7 @@ class TypingSession(
                             boundaries = true) && ownsEditor()
                     ) {
                         ledger.replace(entry, candidate.word)
-                        if (!entry.corrected && adaptiveEligible)
+                        if (entry.swipe && !entry.corrected && adaptiveEligible)
                             adaptive.correct(language?.code.orEmpty(), candidate.word, entry.revision)
                     } else clearLedger()
                 }
@@ -984,6 +1222,73 @@ class TypingSession(
         } finally {
             editor.endBatchEdit()
             clearCandidates()
+        }
+    }
+
+    /** Verify both position and selected text before a single replacement commit.
+     * An editor that refuses/ignores selection must never receive a replacement
+     * at some unrelated cursor or residual composing span. */
+    private fun replaceExactRecentSuffix(
+        editor: InputConnection,
+        cursor: Int,
+        expected: String,
+        replacement: String,
+        owner: EditOwner,
+    ): Boolean {
+        fun ownsEditor() = owns(owner) && owner.connection === editor && writableConnection() === editor
+        if (expected.isEmpty() || cursor < expected.length || !ownsEditor()) return false
+        val start = cursor - expected.length
+        if (start > Int.MAX_VALUE - replacement.length) return false
+        fun exactSelection() = runCatching {
+            ownsEditor() && verifiedSelection(editor, start, cursor) && ownsEditor() &&
+                editor.getSelectedText(0)?.toString() == expected && ownsEditor()
+        }.getOrDefault(false)
+        fun restoreCursor() {
+            if (ownsEditor() && remoteAccepted { editor.setSelection(cursor, cursor) } &&
+                ownsEditor() && verifiedCursor(editor, cursor) && ownsEditor())
+                selection.expectSelection(cursor, cursor)
+            else if (ownsEditor()) {
+                selection.acceptUnknownUpdate()
+                clearLedger()
+            }
+        }
+        remoteAccepted(editor::beginBatchEdit)
+        return try {
+            if (!ownsEditor() || !verifiedCursor(editor, cursor) || !ownsEditor() ||
+                !verifiedWord(editor, expected) || !ownsEditor()) return false
+            if (!remoteAccepted { editor.setSelection(start, cursor) } || !ownsEditor() || !exactSelection()) {
+                if (exactSelection()) restoreCursor()
+                else if (ownsEditor() && !verifiedCursor(editor, cursor) && ownsEditor()) {
+                    selection.acceptUnknownUpdate()
+                    clearLedger()
+                }
+                return false
+            }
+            selection.expectSelection(start, cursor)
+            // Do not use the ordinary commit helper: that helper may continue
+            // after discarding an unverifiable ledger range. Here a failed
+            // exact-selection check must prevent *any* replacement operation.
+            if (!exactSelection()) {
+                if (ownsEditor()) { selection.acceptUnknownUpdate(); clearLedger() }
+                return false
+            }
+            val accepted = remoteAccepted { editor.commitText(replacement, 1) } && ownsEditor()
+            if (!accepted) {
+                if (exactSelection()) restoreCursor()
+                else if (ownsEditor()) { selection.acceptUnknownUpdate(); clearLedger() }
+                return false
+            }
+            selection.replaceText(replacement.length, false)
+            val end = start + replacement.length
+            if (!ownsEditor() || !verifiedCursor(editor, end) || !ownsEditor() ||
+                (replacement.isNotEmpty() && !verifiedSpan(editor, start, replacement, end, false)) || !ownsEditor()) {
+                if (ownsEditor()) { selection.acceptUnknownUpdate(); clearLedger() }
+                return false
+            }
+            ledger.edit(start, cursor, replacement.length)
+            true
+        } finally {
+            remoteAccepted(editor::endBatchEdit)
         }
     }
 
@@ -1031,9 +1336,25 @@ class TypingSession(
     }
 
     fun deleteWord(bothSides: Boolean) {
-        if (!readyForEdit()) return
+        val exactOwner = if (bothSides && recentInsertion != null && recallEligible)
+            EditOwner(activeConnection() ?: return, identity ?: return) else null
+        if (!readyForEdit(exactOwner) || !owns(exactOwner)) return
         if (!typingPreferences.gestureAllowed(FieldGesture.WORD_DELETE, policy)) return
         val editor = writableConnection() ?: return
+        val insertion = recentInsertion
+        recentInsertion = null
+        if (bothSides && insertion != null && recallEligible) {
+            val owner = exactOwner ?: return
+            if (insertion is SwipeInsertion && owns(owner) && selection.canResume(insertion.end, insertion.end) &&
+                verifiedSpan(editor, insertion.start, insertion.text, insertion.end, false) && owns(owner) &&
+                writableConnection() === editor) {
+                if (composing.isNotEmpty() && !finishWord(owner = owner)) return
+                if (owns(owner) && writableConnection() === editor)
+                    replaceExactRecentSuffix(editor, insertion.end, insertion.text, "", owner)
+            }
+            if (owns(owner)) clearCandidates()
+            return
+        }
         // A terminal can drain its editable buffer as soon as composition finishes.
         // Delete the exact composition while it still exists, rather than committing
         // it and guessing at terminal history that the client may not expose.
@@ -1069,10 +1390,24 @@ class TypingSession(
         }
     }
 
-    fun deleteKey() { if (readyForEdit()) delete() }
+    /** A modifier/navigation action ends eligibility for a one-step undo, even without text. */
+    fun cancelImmediateEdit() {
+        recentInsertion = null
+        swipeAutomaticOriginal = null
+        completedCorrection = completedCorrection?.copy(undoOriginal = null)
+        undoAlternatives = emptyList()
+    }
+
+    fun deleteKey() {
+        val owner = if (completedCorrection?.undoOriginal != null)
+            EditOwner(activeConnection() ?: return, identity ?: return) else null
+        if (readyForEdit(owner) && owns(owner)) delete()
+    }
 
     private fun delete() {
         if (!hasEditor()) return
+        recentInsertion = null
+        if (undoAutomaticCorrection()) return
         adaptive.cancel()
         recallOnCursorAck = false
         evaluationCandidates = emptyList()
@@ -1084,12 +1419,16 @@ class TypingSession(
             val end = composing.offsetByCodePoints(composing.length, -1)
             val removedLetter = Character.isLetter(composing.codePointAt(end))
             composing = composing.substring(0, end)
+            compositionWasEdited = true
+            autoCaseChanges.removeAll { it.offset + it.length > end }
+            swipeAutomaticOriginal = null
             if (!composeText(composing)) return
             if (removedLetter && traces.isNotEmpty()) traces.removeAt(traces.lastIndex)
             swipeComplete = false
             if (manualComposition) manualCandidatesChanged() else clearCandidates()
             if (composing.isEmpty()) {
                 manualComposition = false
+                compositionWasEdited = false
                 compositionAccepted = false
                 explicitAlternate = false
                 if (activeConnection() === editor && !remoteAccepted(editor::finishComposingText))
@@ -1099,6 +1438,50 @@ class TypingSession(
         } else {
             sendKey(KeyEvent.KEYCODE_DEL)
         }
+    }
+
+    /** Consume a single automatic change only if the same verified text/selection
+     * is still owned by this session. Publish the changed spelling first for redo. */
+    private fun undoAutomaticCorrection(): Boolean {
+        if (!recallEligible) return false
+        // Deferred swipe spacing is not an actual delimiter. Before Space is
+        // committed, Backspace preserves ordinary character deletion semantics.
+        val correction = completedCorrection?.takeIf { it.undoOriginal != null && it.delimiter == " " } ?: return false
+        val original = correction.undoOriginal ?: return false
+        val owner = EditOwner(activeConnection() ?: return true, identity ?: return true)
+        reconcileComposition(replaceCompleted = true, owner = owner)
+        if (!owns(owner)) return true
+        val editor = writableConnection() ?: return true
+        val word = correction.text
+        val cursor = correction.cursor
+        val previous = word + correction.delimiter
+        val alternatives = if (currentCandidates.isNotEmpty()) currentCandidates else undoAlternatives
+        val offered = alternatives.firstOrNull { it.word == word } ?: WordCandidate(word, 0, -1)
+        val redo = SwipeEvaluationLedger.boundedCandidates(original, listOf(offered) + alternatives)
+        adaptive.cancel()
+        // A record is single-use, including when the host rejects the operation.
+        completedCorrectionsReset()
+        swipeAutomaticOriginal = null
+        if (!selection.canResume(cursor, cursor) || !owns(owner) ||
+            !verifiedSpan(editor, cursor - previous.length, previous, cursor, false) || !owns(owner) ||
+            writableConnection() !== editor) {
+            if (owns(owner)) clearCandidates()
+            return true
+        }
+        if (composing.isNotEmpty() && !finishWord(owner = owner)) return true
+        if (!owns(owner) || writableConnection() !== editor || !replaceExactRecentSuffix(editor, cursor, previous, original, owner)) {
+            if (owns(owner)) clearCandidates()
+            return true
+        }
+        if (!owns(owner)) return true
+        rememberCompletedWord(cursor - previous.length, original, "", redo, adaptive.revision,
+            correction.swipe, owner = owner)
+        if (!owns(owner)) return true
+        currentCandidates = redo
+        completedCorrection = CompletedCorrection(original, "", original, selection.cursorEnd, exact = true)
+        observer.autoCapitalize(false)
+        if (owns(owner)) refreshDictionaryOffer(force = true)
+        return true
     }
 
     fun beginTrackpad(): Boolean {
@@ -1161,10 +1544,13 @@ class TypingSession(
         sendKey(KeyEvent.KEYCODE_ENTER)
     }
 
-    private fun verifiedEditRange(editor: InputConnection?): Pair<Int, Int>? {
+    private fun verifiedEditRange(editor: InputConnection?, owner: EditOwner? = null): Pair<Int, Int>? {
+        if (!owns(owner)) return null
         recallOnCursorAck = false
         if (ledger.isEmpty) return null
-        if (editor == null || !verifiedSelection(editor, selection.cursorStart, selection.cursorEnd)) {
+        val verified = editor != null && verifiedSelection(editor, selection.cursorStart, selection.cursorEnd)
+        if (!owns(owner)) return null
+        if (!verified) {
             clearLedger()
             return null
         }
@@ -1172,17 +1558,20 @@ class TypingSession(
             maxOf(selection.cursorStart, selection.cursorEnd)
     }
 
-    private fun composeText(value: String): Boolean {
+    private fun composeText(value: String, owner: EditOwner? = null): Boolean {
+        if (!owns(owner)) return false
         val editor = writableConnection()
         if (editor == null) {
             clearLocal()
             return false
         }
-        val range = verifiedEditRange(editor)
+        val range = verifiedEditRange(editor, owner)
+        if (!owns(owner) || writableConnection() !== editor) return false
         val accepted = activeConnection() === editor && remoteAccepted { editor.setComposingText(value, 1) }
+        if (!owns(owner)) return false
         if (!accepted || activeConnection() !== editor) {
             clearLedger()
-            uncertainComposition()
+            if (owns(owner)) uncertainComposition()
             return false
         }
         range?.let { ledger.edit(it.first, it.second, value.length) }
@@ -1191,16 +1580,20 @@ class TypingSession(
         return true
     }
 
-    private fun commitText(value: String): Boolean {
+    private fun commitText(value: String, owner: EditOwner? = null): Boolean {
+        if (!owns(owner)) return false
         val editor = writableConnection() ?: return false
-        val range = verifiedEditRange(editor)
+        val range = verifiedEditRange(editor, owner)
+        if (!owns(owner) || writableConnection() !== editor) return false
         val accepted = activeConnection() === editor && remoteAccepted { editor.commitText(value, 1) }
+        if (!owns(owner)) return false
         if (accepted && activeConnection() === editor) {
             range?.let { ledger.edit(it.first, it.second, value.length) }
             selection.replaceText(value.length, false)
             return true
         }
         clearLedger()
+        if (!owns(owner)) return false
         if (!policy.literal && selection.compositionOrigin != null) uncertainComposition()
         else selection.acceptUnknownUpdate()
         return false
@@ -1266,6 +1659,7 @@ class TypingSession(
     }
 
     fun copy(): Boolean {
+        cancelImmediateEdit()
         if (policy.password || policy.raw) return false
         val editor = activeConnection() ?: return false
         val owner = identity

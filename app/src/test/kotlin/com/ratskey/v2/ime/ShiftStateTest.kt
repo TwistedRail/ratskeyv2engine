@@ -20,6 +20,21 @@ class ShiftStateTest {
     }
 
     @Test
+    fun distinguishesAutomaticFromExplicitCapitalization() {
+        val shift = ShiftState()
+        shift.autoCapitalize(true)
+        assertTrue(shift.automaticCapital)
+        shift.consume()
+        assertFalse(shift.automaticCapital)
+        shift.tap(1000)
+        assertTrue(shift.capital)
+        assertFalse(shift.automaticCapital)
+        shift.tap(1200)
+        assertEquals(ShiftMode.LOCKED, shift.mode)
+        assertFalse(shift.automaticCapital)
+    }
+
+    @Test
     fun singleShiftIsConsumedAndAutomaticShiftDoesNotLock() {
         val shift = ShiftState()
         shift.tap(1000)

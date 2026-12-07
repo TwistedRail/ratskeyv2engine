@@ -29,7 +29,12 @@ import com.ratskey.v2.layout.PositionedKey
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-data class KeyTap(val key: PositionedKey, val capital: Boolean, val trace: GestureTrace?)
+data class KeyTap(
+    val key: PositionedKey,
+    val capital: Boolean,
+    val trace: GestureTrace?,
+    val automaticCapital: Boolean = false,
+)
 
 data class TouchBatch(val taps: List<KeyTap>, val traces: List<GestureTrace>, val gesture: Boolean)
 
@@ -42,6 +47,8 @@ class GestureKeyboardView(
 ) : View(context) {
     interface Events {
         fun capital(): Boolean
+
+        fun automaticCapital(): Boolean = false
 
         fun shiftMode(): ShiftMode
 
@@ -95,6 +102,7 @@ class GestureKeyboardView(
         val x: Float,
         val y: Float,
         val capital: Boolean,
+        val automaticCapital: Boolean,
         val tracked: Boolean,
         val modifier: Boolean,
         val trail: Path,
@@ -127,7 +135,7 @@ class GestureKeyboardView(
                 if (hasActiveInteraction) false else {
                     events.onFeedback(FeedbackEvent.KEY)
                     if (key.spec.code in setOf(-1, -2, -6)) events.onModifier(key.spec.code)
-                    else events.onBatch(TouchBatch(listOf(KeyTap(key, events.capital(), null)), emptyList(), false))
+                    else events.onBatch(TouchBatch(listOf(KeyTap(key, events.capital(), null, events.automaticCapital())), emptyList(), false))
                     true
                 }
             },
@@ -757,7 +765,7 @@ class GestureKeyboardView(
                 Character.isLetter(key.spec.code)
         val trailSettings = trailAppearance.trail(trailIndex++)
         val pointer =
-            Pointer(key, x, y, capital, tracked, modifier, Path().apply { moveTo(x, y) },
+            Pointer(key, x, y, capital, events.automaticCapital(), tracked, modifier, Path().apply { moveTo(x, y) },
                 trailSettings, reducedTrailMotion())
         active[id] = pointer
         events.onFeedback(FeedbackEvent.KEY)
@@ -882,7 +890,7 @@ class GestureKeyboardView(
             if (split != null && shown != null) {
                 val last = shown.geometry.hit(split.path.last())
                 val key = shown.keys.first { it.geometry === last }
-                taps.add(KeyTap(key, pointer.capital, split))
+                taps.add(KeyTap(key, pointer.capital, split, pointer.automaticCapital))
                 pointer.key = shown.hit(x, y)
                 appendTrail(pointer, x, y, previousX, previousY, discontinuity = true)
             } else {
@@ -942,7 +950,7 @@ class GestureKeyboardView(
                 android.os.SystemClock.uptimeMillis(), pointer.reducedMotion))
         }
         if (!pointer.consumed) {
-            val tap = KeyTap(pointer.key, pointer.capital, trace)
+            val tap = KeyTap(pointer.key, pointer.capital, trace, pointer.automaticCapital)
             // Deliver ordinary taps on their own release, not the last pointer's release.
             // A later swipe can still combine the already-composed trace with its other traces.
             if (

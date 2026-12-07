@@ -486,6 +486,8 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     override fun capital() = shift.capital
 
+    override fun automaticCapital() = shift.automaticCapital
+
     override fun shiftMode() = shift.mode
 
     private fun normalDictionaryField() =
@@ -496,6 +498,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     override fun onSymbolDragStart(): Boolean {
         if (symbols != 0 || (!searching && (editorPolicy.numeric || editorPolicy.phone))) return false
+        activeSession?.cancelImmediateEdit()
         symbols = 1
         renderLayout()
         return true
@@ -512,6 +515,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
     }
 
     override fun onModifier(code: Int) {
+        activeSession?.cancelImmediateEdit()
         when (code) {
             -1 -> {
                 shift.tap(android.os.SystemClock.uptimeMillis())

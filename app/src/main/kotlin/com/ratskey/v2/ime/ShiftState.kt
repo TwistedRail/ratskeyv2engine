@@ -17,6 +17,9 @@ internal class ShiftState {
     val capital: Boolean
         get() = mode != ShiftMode.OFF
 
+    val automaticCapital: Boolean
+        get() = mode == ShiftMode.ONCE && automatic
+
     fun tap(now: Long) {
         mode =
             when (mode) {
