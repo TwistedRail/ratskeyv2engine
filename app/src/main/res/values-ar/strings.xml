@@ -123,7 +123,7 @@
     <string name="ime_emote_draft_hint">"اكتب رمزًا نصيًا"</string>
     <string name="ime_emote_draft_description">"مسودة الرمز النصي المخصص: %1$s"</string>
     <string name="ime_emote_duplicate">"موجود بالفعل"</string>
-    <string name="ime_emote_too_long">"الحد الأقصى 512 حرفًا"</string>
+    <string name="ime_emote_too_long">"الحد الأقصى %1$d حرفًا"</string>
     <string name="ime_emote_unavailable">"حفظ الرموز النصية غير متاح في هذا الحقل"</string>
     <string name="ime_save_emote">"+ حفظ رمز نصي"</string>
     <string name="ime_searching">"جارٍ البحث…"</string>

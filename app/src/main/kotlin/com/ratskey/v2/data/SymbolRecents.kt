@@ -11,10 +11,15 @@ internal data class SymbolUsage(
 
 internal object SymbolUsageHistory {
     const val LIMIT = 60
+    const val DEFAULT_TEXT_LIMIT = 512
 
     /** Move an explicit selection to the front and retain frequency for bounded local history. */
-    fun record(history: List<SymbolUsage>, entry: SymbolEntry): List<SymbolUsage> {
-        if (entry.text.isEmpty() || entry.text.length > 512) return history
+    fun record(
+        history: List<SymbolUsage>,
+        entry: SymbolEntry,
+        maxTextLength: Int = DEFAULT_TEXT_LIMIT,
+    ): List<SymbolUsage> {
+        if (entry.text.isEmpty() || entry.text.length > maxTextLength) return history
         val previous = history.firstOrNull { it.entry.text == entry.text }?.count ?: 0
         val next = if (previous == Int.MAX_VALUE) previous else previous + 1
         return (listOf(SymbolUsage(entry, next)) + history.filterNot { it.entry.text == entry.text })
@@ -36,10 +41,13 @@ class SymbolRecents(context: Context) {
     private val preferences = context.getSharedPreferences("symbol_recents", Context.MODE_PRIVATE)
     private val modes = setOf("emoji", "unicode", "emotes")
 
+    private fun textLimit(mode: String) = if (mode == "emotes") EmoteCatalog.MAX_TEXT_LENGTH
+        else SymbolUsageHistory.DEFAULT_TEXT_LIMIT
+
     fun record(mode: String, entry: SymbolEntry) {
-        if (mode !in modes || entry.text.isEmpty() || entry.text.length > 512) return
+        if (mode !in modes || entry.text.isEmpty() || entry.text.length > textLimit(mode)) return
         synchronized(lock) {
-            val history = SymbolUsageHistory.record(read(mode), entry)
+            val history = SymbolUsageHistory.record(read(mode), entry, textLimit(mode))
             write(mode, history)
         }
     }
@@ -79,7 +87,7 @@ class SymbolRecents(context: Context) {
             buildList {
                 for (i in 0 until minOf(json.length(), SymbolUsageHistory.LIMIT)) {
                     val item = json.optJSONObject(i) ?: continue
-                    val text = item.optString("text").takeIf { it.isNotEmpty() && it.length <= 512 }
+                    val text = item.optString("text").takeIf { it.isNotEmpty() && it.length <= textLimit(mode) }
                         ?: continue
                     if (none { usage: SymbolUsage -> usage.entry.text == text }) {
                         add(SymbolUsage(

@@ -114,7 +114,7 @@ class ProfileCollectionRulesTest {
         assertEquals(EmoteCatalog.SaveIssue.DUPLICATE, EmoteCatalog.editIssue("  🦊  ", "(◕‿◕)", custom))
         assertEquals(EmoteCatalog.SaveIssue.INVALID_TEXT, EmoteCatalog.editIssue("  🦊  ", "bad\u0000", custom))
         assertEquals(EmoteCatalog.SaveIssue.BLANK, EmoteCatalog.editIssue("  🦊  ", "\t\n", custom))
-        assertEquals(EmoteCatalog.SaveIssue.TOO_LONG, EmoteCatalog.editIssue("  🦊  ", "x".repeat(513), custom))
+        assertEquals(EmoteCatalog.SaveIssue.TOO_LONG, EmoteCatalog.editIssue("  🦊  ", "x".repeat(4097), custom))
         EmoteCatalog.validateBackup(custom.toList())
     }
 }

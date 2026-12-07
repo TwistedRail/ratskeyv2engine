@@ -124,7 +124,7 @@
     <string name="ime_emote_draft_hint">"Type an emote"</string>
     <string name="ime_emote_draft_description">"Custom emote draft: %1$s"</string>
     <string name="ime_emote_duplicate">"Already exists"</string>
-    <string name="ime_emote_too_long">"Maximum 512 characters"</string>
+    <string name="ime_emote_too_long">"Maximum %1$d characters"</string>
     <string name="ime_emote_unavailable">"Saving emotes unavailable in this field"</string>
     <string name="ime_save_emote">"+ Save emote"</string>
     <string name="ime_searching">"Searching…"</string>

@@ -1,5 +1,7 @@
 package com.ratskey.v2.ui
 
+import com.ratskey.v2.data.EmoteCatalog
+
 /** Only presentation choices live here: no gesture traces, candidates, query text or editor writes. */
 internal enum class SymbolSection(val mode: String) {
     EMOJI("emoji"), UNICODE("unicode"), EMOTES("emotes");
@@ -163,7 +165,7 @@ internal class UiTransitionController {
         }
 
     private fun emoteDraftMode(original: String, editing: Boolean): ImeUiState? {
-        if (!state.canBrowseSymbols || original.isBlank() || original.length > 512 ||
+        if (!state.canBrowseSymbols || original.isBlank() || original.length > EmoteCatalog.MAX_TEXT_LENGTH ||
             (state.mode != UiMode.Browsing(SymbolSection.EMOTES) &&
                 (state.mode as? UiMode.Filtered)?.section != SymbolSection.EMOTES)) return null
         return state.copy(mode = UiMode.Searching(SymbolSection.EMOTES, creatingEmote = true,

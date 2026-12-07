@@ -12,5 +12,5 @@
     <string name="picker_emote_edit_title">"تعديل الرمز النصي المخصص"</string>
     <string name="picker_emote_multiline_hint">"الصق أو اكتب الرمز النصي هنا. يتم الحفاظ على المسافات وفواصل الأسطر."</string>
     <string name="picker_emote_multiline_field">"نص الرمز متعدد الأسطر"</string>
-    <string name="picker_emote_paste_failed">"لا يوجد نص عادي للصقه أو ستتجاوز المسودة 512 حرفًا."</string>
+    <string name="picker_emote_paste_failed">"لا يوجد نص عادي للصقه أو ستتجاوز المسودة %1$d حرفًا."</string>
 </resources>

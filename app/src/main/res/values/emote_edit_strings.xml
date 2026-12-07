@@ -12,5 +12,5 @@
     <string name="picker_emote_edit_title">"Edit custom emote"</string>
     <string name="picker_emote_multiline_hint">"Paste or type your emote here. Spaces and line breaks are preserved."</string>
     <string name="picker_emote_multiline_field">"Multiline emote text"</string>
-    <string name="picker_emote_paste_failed">"No plain text to paste, or the draft would exceed 512 characters."</string>
+    <string name="picker_emote_paste_failed">"No plain text to paste, or the draft would exceed %1$d characters."</string>
 </resources>

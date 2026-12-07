@@ -78,9 +78,14 @@ internal object SearchQueryAudit {
             Selection.setSelection(editor.editable, expected.length)
             query.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             check(query.text == expected + "\n")
-            clip = "x".repeat(513)
+            clip = "x".repeat(4097)
             check(!query.performContextMenuAction(android.R.id.paste))
             check(query.text == expected + "\n")
+            check(query.setSelection(0, query.text.length))
+            clip = ("  ░▒▓  \n").repeat(512)
+            check(clip.length == 4096)
+            check(query.performContextMenuAction(android.R.id.paste))
+            check(query.text == clip && editor.editable.toString() == clip)
             query.flushChanges()
         } finally {
             editor.detachCallbacks()
@@ -88,7 +93,7 @@ internal object SearchQueryAudit {
         }
         check(editor.editable.isEmpty())
         check(!query.performContextMenuAction(android.R.id.paste))
-        check(clipboardReads == 3)
+        check(clipboardReads == 4)
     }
 
     /** Rejection is not authorization to resend a word or to write through a new owner. */

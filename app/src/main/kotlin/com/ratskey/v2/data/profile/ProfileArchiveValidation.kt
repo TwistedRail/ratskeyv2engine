@@ -1,6 +1,7 @@
 package com.ratskey.v2.data.profile
 
 import com.ratskey.engine.AdaptiveWordModel
+import com.ratskey.v2.data.EmoteCatalog
 import java.io.IOException
 import java.util.TreeSet
 
@@ -11,7 +12,6 @@ internal object ProfileArchiveValidation {
     private const val MAX_NAME_BYTES = 4096
     private const val MAX_THEME_JSON_BYTES = 256 * 1024
     private const val MAX_EMOTES = 32_768
-    private const val MAX_EMOTE_CHARS = 512
     private const val MAX_LANGUAGES = 64
     private const val MAX_LANGUAGE_BYTES = 32
     private const val MAX_PERSONAL_WORDS = 65_536
@@ -36,8 +36,8 @@ internal object ProfileArchiveValidation {
             valid(emotes.size <= MAX_EMOTES)
             val seen = HashSet<String>()
             for (emote in emotes) {
-                valid(emote.isNotBlank() && emote.length <= MAX_EMOTE_CHARS && seen.add(emote))
-                text(emote, MAX_EMOTE_CHARS * 3)
+                valid(emote.isNotBlank() && emote.length <= EmoteCatalog.MAX_TEXT_LENGTH && seen.add(emote))
+                text(emote, EmoteCatalog.MAX_TEXT_LENGTH * 3)
             }
         }
         archive.personalDictionary?.let { dictionary ->

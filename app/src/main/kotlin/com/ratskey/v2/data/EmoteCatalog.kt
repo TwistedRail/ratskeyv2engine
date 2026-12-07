@@ -91,7 +91,18 @@ class EmoteCatalog(context: Context) {
 
     companion object {
         private val lock = Any()
-        internal const val MAX_TEXT_LENGTH = 512
+        // Bound one entry in UTF-16 code units; the full string is stored unchanged.
+        internal const val MAX_TEXT_LENGTH = 4096
+        private const val COMPACT_PREVIEW_LENGTH = 160
+
+        /** Compact list/strip labels are bounded independently of the saved artwork. */
+        internal fun compactPreview(text: String): String {
+            if (text.length <= COMPACT_PREVIEW_LENGTH) return text
+            val limit = COMPACT_PREVIEW_LENGTH
+            val end = if (Character.isHighSurrogate(text[limit - 1]) &&
+                Character.isLowSurrogate(text[limit])) limit - 1 else limit
+            return text.substring(0, end) + "…"
+        }
         private const val CUSTOM_DESCRIPTION = "Custom text emote"
 
         // Original combinations of ordinary characters; preserve the five existing favorites.

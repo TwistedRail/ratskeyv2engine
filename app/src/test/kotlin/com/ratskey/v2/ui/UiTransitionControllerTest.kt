@@ -216,6 +216,19 @@ class UiTransitionControllerTest {
     }
 
     @Test
+    fun longSavedEmoteCanBeOpenedForEditingAtNewLimit() {
+        val c = UiTransitionController()
+        c.beginEditor(true)
+        c.request(UiEvent.OpenBrowser(SymbolSection.EMOTES))
+        val art = ("  ░▒▓  \n").repeat(512)
+        assertEquals(4096, art.length)
+        assertEquals(TransitionResult.REJECTED, c.request(UiEvent.EditEmote(art + "x")))
+        assertEquals(TransitionResult.APPLIED, c.request(UiEvent.EditEmote(art)))
+        assertEquals(art, (c.state.mode as UiMode.Searching).editingEmote)
+        assertEquals(InputDestination.QUERY, c.state.destination)
+    }
+
+    @Test
     fun builtInTemplateIsNewDraftNotEditAndMayOpenFromFilteredEmotes() {
         val c = UiTransitionController()
         c.beginEditor(true)

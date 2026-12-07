@@ -162,8 +162,12 @@ class SymbolPicker(
             cell.maxLines = if (emote) 2 else 1
             cell.ellipsize = TextUtils.TruncateAt.END
             cell.setTextColor(tokens.primaryText)
-            val display = if (currentMode == "unicode") displayUnicode(entry.text, cell) else entry.text
-            if (display != entry.text && !display.startsWith("◌")) {
+            val display = when (currentMode) {
+                "unicode" -> displayUnicode(entry.text, cell)
+                "emotes" -> EmoteCatalog.compactPreview(entry.text)
+                else -> entry.text
+            }
+            if (currentMode == "unicode" && display != entry.text && !display.startsWith("◌")) {
                 cell.textSize = 10f
                 cell.setTextColor(tokens.mutedText)
             }

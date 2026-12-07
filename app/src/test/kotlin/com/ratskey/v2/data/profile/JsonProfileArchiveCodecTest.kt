@@ -64,6 +64,14 @@ class JsonProfileArchiveCodecTest {
         assertTrue(restored.settings!!.values["layout_en"] is String)
     }
 
+    @Test fun extendedEmotesRoundTripAtExactLimit() {
+        val art = ("  ░▒▓  \n").repeat(512).take(4096)
+        assertEquals(4096, art.length)
+        val longEmote = ProfileArchive(emotes = listOf(art, "界".repeat(4096)))
+        assertEquals(longEmote, decode(encode(longEmote)))
+        malformed { encode(ProfileArchive(emotes = listOf(art + "x"))) }
+    }
+
     @Test fun presentEmptySectionsRemainDifferentFromAbsent() {
         val selected = ProfileArchive(emotes = emptyList(), settings = ProfileSettings(emptyMap(), null))
         val restored = decode(encode(selected))
@@ -132,7 +140,7 @@ class JsonProfileArchiveCodecTest {
         listOf(
             root(""","emotes":["x","x"]"""),
             root(""","emotes":["  "]"""),
-            root(""","emotes":[""" + "\"" + "x".repeat(513) + "\"]"),
+            root(""","emotes":[""" + "\"" + "x".repeat(4097) + "\"]"),
             root(""","themes":[{"name":"A","profile":{},"baseline":{}},{"name":"a","profile":{},"baseline":{}}]"""),
             root(""","rankings":[{"language":"en","word":"one","strength":-1,"updatedAt":1}]"""),
             root(""","rankings":[{"language":"en","word":"one","strength":1000,"updatedAt":1},{"language":"en","word":"one","strength":1000,"updatedAt":2}]"""),

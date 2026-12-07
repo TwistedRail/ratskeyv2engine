@@ -1360,7 +1360,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
                 queryConnection?.flushChanges()
                 val pasted = querySession?.paste() == true
                 if (!pasted) android.widget.Toast.makeText(this,
-                    uiText(R.string.picker_emote_paste_failed), android.widget.Toast.LENGTH_SHORT).show()
+                    uiText(R.string.picker_emote_paste_failed, EmoteCatalog.MAX_TEXT_LENGTH), android.widget.Toast.LENGTH_SHORT).show()
                 pasted
             }
         }
@@ -1414,7 +1414,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
             !allowed -> uiText(R.string.ime_emote_unavailable)
             issue == EmoteCatalog.SaveIssue.BLANK -> null // The native field already supplies a hint.
             issue == EmoteCatalog.SaveIssue.DUPLICATE -> uiText(R.string.ime_emote_duplicate)
-            issue == EmoteCatalog.SaveIssue.TOO_LONG -> uiText(R.string.ime_emote_too_long)
+            issue == EmoteCatalog.SaveIssue.TOO_LONG -> uiText(R.string.ime_emote_too_long, EmoteCatalog.MAX_TEXT_LENGTH)
             issue == EmoteCatalog.SaveIssue.MISSING -> uiText(R.string.picker_emote_missing)
             issue == EmoteCatalog.SaveIssue.INVALID_TEXT -> uiText(R.string.picker_emote_invalid_text)
             else -> null
@@ -1596,7 +1596,9 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
                     add(KeyboardDisplayBar.Item(if (group.unavailable) uiText(R.string.symbol_unavailable) else uiText(R.string.ime_no_matches), {}, false))
                 // The strip is a preview; Enter opens the full independently paged grid.
                 group.entries.take(12).forEach { entry ->
-                    add(KeyboardDisplayBar.Item(entry.text, {
+                    val label = if (group.section == SymbolSection.EMOTES)
+                        EmoteCatalog.compactPreview(entry.text) else entry.text
+                    add(KeyboardDisplayBar.Item(label, {
                         if (ui.canInsertSymbol(epoch) && ui.state.searchRevision == revision && queryConnection === connection && connection.text == snapshot.text && !editorPolicy.password && !keyboard.hasActiveInteraction) {
                             if (session.insertSymbol(entry.text) && editorPolicy.symbolHistoryAllowed)
                                 recents.record(group.section.mode, entry)

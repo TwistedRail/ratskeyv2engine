@@ -46,8 +46,8 @@ class SymbolCollectionsTest {
     fun customEmoteValidationPreservesExactWhitespaceAndUnicode() {
         val custom = setOf("  (ツ)  ", "🦊")
         assertEquals(EmoteCatalog.SaveIssue.BLANK, EmoteCatalog.issue("  \n\t", custom))
-        assertEquals(EmoteCatalog.SaveIssue.TOO_LONG, EmoteCatalog.issue("x".repeat(513), custom))
-        assertNull(EmoteCatalog.issue("x".repeat(512), custom))
+        assertEquals(EmoteCatalog.SaveIssue.TOO_LONG, EmoteCatalog.issue("x".repeat(4097), custom))
+        assertNull(EmoteCatalog.issue("x".repeat(4096), custom))
         assertEquals(EmoteCatalog.SaveIssue.DUPLICATE, EmoteCatalog.issue("(◕‿◕)", custom))
         assertEquals(EmoteCatalog.SaveIssue.DUPLICATE, EmoteCatalog.issue("  (ツ)  ", custom))
         assertNull(EmoteCatalog.issue("(ツ)", custom))
@@ -63,6 +63,25 @@ class SymbolCollectionsTest {
         assertEquals(EmoteCatalog.SaveIssue.DUPLICATE, EmoteCatalog.issue(art, setOf(art)))
         assertNull(EmoteCatalog.issue(art.trim(), setOf(art)))
         EmoteCatalog.validateBackup(listOf(art))
+    }
+
+    @Test
+    fun longEmoteRemainsExactInCatalogAndBoundedInCompactLabelsAndHistory() {
+        val art = ("  ░▒▓  \n").repeat(512).take(4096)
+        assertEquals(4096, art.length)
+        assertNull(EmoteCatalog.issue(art, emptySet()))
+        EmoteCatalog.validateBackup(listOf(art))
+        val entry = EmoteCatalog.entries("", setOf(art), customOnly = true).single()
+        assertEquals(art, entry.text)
+        val preview = EmoteCatalog.compactPreview(art)
+        assertTrue(preview.length < art.length && preview.endsWith("…"))
+        val emojiBoundary = "x".repeat(159) + "🐈" + "tail"
+        assertEquals("x".repeat(159) + "…", EmoteCatalog.compactPreview(emojiBoundary))
+        val history = SymbolUsageHistory.record(emptyList(), entry, EmoteCatalog.MAX_TEXT_LENGTH)
+        assertEquals(art, history.single().entry.text)
+        assertTrue(SymbolUsageHistory.record(emptyList(), entry).isEmpty())
+        assertEquals(history, SymbolUsageHistory.record(history,
+            SymbolEntry(art + "x", "Too long"), EmoteCatalog.MAX_TEXT_LENGTH))
     }
 
     @Test
