@@ -44,6 +44,7 @@ class SymbolPicker(
     private val onSectionChanged: (String) -> Unit = {},
     private val searchQuery: String? = null,
     private val allowHistory: () -> Boolean = { false },
+    private val createEmote: (() -> Unit)? = null,
 ) : LinearLayout(context), AutoCloseable {
     private class TabState(val mode: String) {
         var filter = if (mode == "unicode") "block:Mathematical Operators" else "all"
@@ -54,6 +55,7 @@ class SymbolPicker(
         var restorePending = false
         var started = false
         var status = ""
+        var firstCustom: String? = null
     }
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -80,6 +82,10 @@ class SymbolPicker(
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
+    private val addEmoteButton = button(context.getString(R.string.picker_add_emote),
+        context.getString(R.string.picker_add_emote_description)) {
+        if (!closed && currentMode == "emotes" && allowHistory()) createEmote?.invoke()
+    }.apply { visibility = View.GONE }
     private val terminalStatus = TextView(context).apply {
         textSize = 12f
         setTextColor(tokens.mutedText)
@@ -180,7 +186,11 @@ class SymbolPicker(
         addView(header, LayoutParams(-1, dp(NativeUiTokens.pickerHeaderHeightDp)))
         updateTabs()
 
-        val filterBar = horizontal(filters)
+        // Keep Add visible regardless of the filter-chip scroll position.
+        val filterBar = row().apply {
+            addView(horizontal(filters), LayoutParams(0, -1, 1f))
+            addView(addEmoteButton, LayoutParams(-2, -1))
+        }
         addView(filterBar, LayoutParams(-1, dp(48)))
         if (searchQuery != null) {
             filterBar.visibility = View.GONE
@@ -336,6 +346,7 @@ class SymbolPicker(
     private fun setFilter(value: String) {
         if (state.filter == value) return
         state.filter = value
+        state.firstCustom = null
         rebuildFilters()
         load(state)
     }
@@ -349,6 +360,7 @@ class SymbolPicker(
     private fun rebuildFilters(restoreTabScroll: Boolean = false) {
         val generation = ++filterGeneration
         filters.removeAllViews()
+        refreshAddControl()
         if (searchQuery != null) return
         when (currentMode) {
             "emoji" -> {
@@ -372,6 +384,7 @@ class SymbolPicker(
             }
             else -> {
                 filterButton(context.getString(R.string.symbol_all), "all")
+                filterButton(context.getString(R.string.picker_custom_emotes), "custom")
                 filterButton(context.getString(R.string.symbol_recent), "recent")
                 filterButton(context.getString(R.string.symbol_frequent), "frequent")
             }
@@ -422,9 +435,26 @@ class SymbolPicker(
         }
     }
 
+    private fun refreshAddControl() {
+        addEmoteButton.visibility =
+            if (searchQuery == null && currentMode == "emotes" && createEmote != null && allowHistory())
+                View.VISIBLE else View.GONE
+    }
+
+    /** Reveal a just-saved entry at the top of Custom even for a multi-page library. */
+    internal fun showCreatedEmote(text: String) {
+        if (closed || searchQuery != null || currentMode != "emotes") return
+        knownCustomEmotes = emotes.customSnapshot()
+        state.filter = "custom"
+        state.firstCustom = text
+        rebuildFilters()
+        load(state)
+    }
+
     /** Refresh collection views after returning from search; unchanged catalog browsing stays put. */
     fun refreshCollections() {
         if (closed) return
+        refreshAddControl()
         val custom = emotes.customSnapshot()
         val customChanged = custom != knownCustomEmotes
         knownCustomEmotes = custom
@@ -440,6 +470,7 @@ class SymbolPicker(
         if (closed) return
         val request = tab.results.next() ?: return
         val filter = tab.filter
+        val firstCustom = tab.firstCustom
         if (request.offset == 0) setStatus(tab, context.getString(R.string.symbol_loading))
         worker.execute {
             val result = runCatching {
@@ -450,7 +481,8 @@ class SymbolPicker(
                         "emoji" -> catalog.emojiPage(searchQuery.orEmpty(), filter.substringAfter("group:", "").toIntOrNull(),
                             request.offset, request.count)
                         "unicode" -> catalog.unicodePage(searchQuery.orEmpty(), filter, request.offset, request.count)
-                        else -> emotes.page(searchQuery.orEmpty(), request.offset, request.count)
+                        else -> emotes.page(searchQuery.orEmpty(), request.offset, request.count,
+                            customOnly = filter == "custom", firstCustom = firstCustom)
                     }
                 }
             }
@@ -460,6 +492,7 @@ class SymbolPicker(
                     setStatus(tab, when {
                         result.isFailure -> context.getString(R.string.symbol_unavailable)
                         tab.results.items.isEmpty() && filter in setOf("recent", "frequent") -> context.getString(R.string.picker_no_selections_yet)
+                        tab.results.items.isEmpty() && filter == "custom" -> context.getString(R.string.picker_no_custom_emotes)
                         tab.results.items.isEmpty() -> context.getString(R.string.picker_no_symbols)
                         else -> ""
                     })

@@ -324,6 +324,9 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
         if (restarting) Diagnostics.record(DiagnosticMetric.RESTART)
         Diagnostics.record(if (resumed) DiagnosticMetric.RESUMED else DiagnosticMetric.FRESH_EDITOR)
         if (!resumed) beginHostEditor(attribute, next.language, nextLayout)
+        else if (!editorPolicy.symbolHistoryAllowed && (ui.state.mode as? UiMode.Searching)?.creatingEmote == true)
+            closePicker(updateHostLanguage = false)
+        else picker?.refreshCollections()
         renderLayout()
         renderStrip()
     }
@@ -1217,6 +1220,11 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
                 displayBar.visibility = View.GONE
             }
             is UiMode.Searching -> {
+                // A deferred Add request may settle after a same-editor privacy policy change.
+                if (mode.creatingEmote && !editorPolicy.symbolHistoryAllowed) {
+                    requestUi(UiEvent.Back)
+                    return
+                }
                 picker?.visibility = View.GONE
                 displayBar.visibility = View.VISIBLE
                 keyboard.visibility = View.VISIBLE
@@ -1251,6 +1259,10 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
             startSearch = { if (ui.canInsertSymbol(epoch) && ui.state.mode is UiMode.Browsing) requestUi(UiEvent.OpenSearch) },
             onSectionChanged = { if (ui.canInsertSymbol(epoch)) ui.request(UiEvent.ChangeSection(SymbolSection.fromMode(it))) },
             allowHistory = { editorPolicy.symbolHistoryAllowed },
+            createEmote = {
+                if (ui.canInsertSymbol(epoch) && editorPolicy.symbolHistoryAllowed &&
+                    ui.state.mode == UiMode.Browsing(SymbolSection.EMOTES)) requestUi(UiEvent.CreateEmote)
+            },
         )
         picker = panel
         root.addView(panel, LinearLayout.LayoutParams(-1, pickerHeight))
@@ -1308,8 +1320,11 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
             onSubmit = {
                 // Finish the current batch before changing the input destination.
                 keyboard.post {
-                    if (queryConnection === connection && searching && connection.text.isNotBlank())
-                        requestUi(UiEvent.ExpandSearch)
+                    if (queryConnection === connection && searching) {
+                        val mode = ui.state.mode as? UiMode.Searching
+                        if (mode?.creatingEmote == true) querySession?.insertSymbol("\n")
+                        else if (connection.text.isNotBlank()) requestUi(UiEvent.ExpandSearch)
+                    }
                 }
             })
         queryConnection = connection
@@ -1349,6 +1364,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
         querySession = null
         queryConnection?.close()
         queryConnection = null
+        if (::displayBar.isInitialized) displayBar.clearRetainedItems()
         queryCandidates = emptyList()
         searchGroups = emptyList()
         resultQuery = null
@@ -1368,6 +1384,11 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
     private fun searchQueryChanged(text: String) {
         val mode = ui.state.mode as? UiMode.Searching ?: return
         val token = ui.searchChanged() ?: return
+        if (mode.creatingEmote) {
+            // Local draft edits never run the symbol-search pipeline.
+            renderStrip()
+            return
+        }
         searchUsed = true
         searchPending = text.isNotBlank()
         searchGroups = emptyList()
@@ -1393,11 +1414,55 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
         val last = maxOf(snapshot.selectionStart, snapshot.selectionEnd).coerceIn(0, snapshot.text.length)
         val queryLabel = if (first == last) snapshot.text.substring(0, cursor) + "│" + snapshot.text.substring(cursor)
             else snapshot.text.substring(0, first) + "⟦" + snapshot.text.substring(first, last) + "⟧" + snapshot.text.substring(last)
+        if ((ui.state.mode as? UiMode.Searching)?.creatingEmote == true) {
+            val issue = emotes.issue(snapshot.text)
+            val allowed = editorPolicy.symbolHistoryAllowed
+            val hint = when {
+                !allowed -> uiText(R.string.ime_emote_unavailable)
+                issue == EmoteCatalog.SaveIssue.BLANK -> uiText(R.string.ime_emote_draft_hint)
+                issue == EmoteCatalog.SaveIssue.DUPLICATE -> uiText(R.string.ime_emote_duplicate)
+                issue == EmoteCatalog.SaveIssue.TOO_LONG -> uiText(R.string.ime_emote_too_long)
+                else -> null
+            }
+            val label = when {
+                snapshot.text.isBlank() && hint != null -> hint
+                hint != null -> "$queryLabel · $hint"
+                else -> queryLabel
+            }
+            val items = listOf(
+                KeyboardDisplayBar.Item("‹", { requestUi(UiEvent.Back) }, description = uiText(R.string.action_cancel)),
+                KeyboardDisplayBar.Item(label, {}, false, description = uiText(R.string.ime_emote_draft_description, label)),
+                KeyboardDisplayBar.Item(uiText(R.string.action_save), {
+                    if (editorPolicy.symbolHistoryAllowed && ui.state.editorEpoch == epoch &&
+                        (ui.state.mode as? UiMode.Searching)?.creatingEmote == true &&
+                        ui.state.searchRevision == revision && queryConnection === connection &&
+                        connection.text == snapshot.text && !keyboard.hasActiveInteraction) {
+                        if (emotes.save(snapshot.text)) {
+                            // Return to the still-open browser and reveal the saved entry; never insert it here.
+                            if (searchUsed) searchPipeline.clear()
+                            requestUi(UiEvent.Back)
+                            picker?.showCreatedEmote(snapshot.text)
+                        } else renderStrip()
+                    }
+                }, enabled = allowed && issue == null, description = uiText(R.string.ime_save_emote)),
+            )
+            displayBar.appearance(keyboard.theme, keyboard.typography)
+            displayBar.render(KeyboardDisplayBar.Mode.EMOTE_DRAFT, items)
+            return
+        }
         val items = buildList {
             add(KeyboardDisplayBar.Item("‹", { requestUi(UiEvent.Back) }, description = uiText(R.string.ime_back_to_symbols)))
             add(KeyboardDisplayBar.Item(queryLabel, {}, false, description = uiText(R.string.ime_symbol_query_description, queryLabel)))
-            if ((ui.state.mode as? UiMode.Searching)?.priority == SymbolSection.EMOTES && snapshot.text.isNotBlank())
-                add(KeyboardDisplayBar.Item(uiText(R.string.ime_save_emote), { if (queryConnection === connection && ui.state.searchRevision == revision && connection.text == snapshot.text && !keyboard.hasActiveInteraction) { emotes.save(snapshot.text); if (searchUsed) searchPipeline.clear(); searchQueryChanged(snapshot.text) } }))
+            if ((ui.state.mode as? UiMode.Searching)?.priority == SymbolSection.EMOTES &&
+                editorPolicy.symbolHistoryAllowed && snapshot.text.isNotBlank())
+                add(KeyboardDisplayBar.Item(uiText(R.string.ime_save_emote), {
+                    if (editorPolicy.symbolHistoryAllowed && queryConnection === connection &&
+                        ui.state.searchRevision == revision && connection.text == snapshot.text && !keyboard.hasActiveInteraction) {
+                        emotes.save(snapshot.text)
+                        if (searchUsed) searchPipeline.clear()
+                        searchQueryChanged(snapshot.text)
+                    }
+                }, enabled = emotes.issue(snapshot.text) == null))
             if (queryCandidates.isNotEmpty()) {
                 add(KeyboardDisplayBar.Item(uiText(R.string.ime_words), {}, false, sectionHeading = true))
                 queryCandidates.forEach { candidate ->

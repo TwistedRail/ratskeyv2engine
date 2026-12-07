@@ -116,6 +116,15 @@
     <string name="ime_layout_description">"التخطيط · %1$s"</string>
     <string name="ime_no_matches">"لا نتائج مطابقة"</string>
     <string name="ime_paste_unavailable">"اللصق غير متاح"</string>
+    <string name="picker_add_emote">"+ إضافة"</string>
+    <string name="picker_add_emote_description">"إضافة رمز نصي مخصص"</string>
+    <string name="picker_custom_emotes">"مخصصة"</string>
+    <string name="picker_no_custom_emotes">"لا توجد رموز نصية مخصصة بعد"</string>
+    <string name="ime_emote_draft_hint">"اكتب رمزًا نصيًا"</string>
+    <string name="ime_emote_draft_description">"مسودة الرمز النصي المخصص: %1$s"</string>
+    <string name="ime_emote_duplicate">"موجود بالفعل"</string>
+    <string name="ime_emote_too_long">"الحد الأقصى 512 حرفًا"</string>
+    <string name="ime_emote_unavailable">"حفظ الرموز النصية غير متاح في هذا الحقل"</string>
     <string name="ime_save_emote">"+ حفظ رمز نصي"</string>
     <string name="ime_searching">"جارٍ البحث…"</string>
     <string name="ime_select_text_to_copy">"حدد نصًا لنسخه"</string>

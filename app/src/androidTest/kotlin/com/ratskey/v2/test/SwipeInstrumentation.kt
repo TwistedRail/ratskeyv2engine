@@ -1753,6 +1753,51 @@ class SwipeInstrumentation : Instrumentation() {
         check(waitForKeyboard() == before)
         check(nodes().none { it.contentDescription?.toString()?.startsWith("Symbol search query:") == true })
         report.appendLine("PASS editor change clears expanded query and results; password stays literal and search-free")
+
+
+        // RK-025: dedicated Add opens a local draft, not ordinary search or the host editor.
+        val emotePrefs = targetContext.getSharedPreferences("emotes", 0)
+        val priorCustom = emotePrefs.getStringSet("custom", emptySet()).orEmpty().toSet()
+        val savedEmote = " rkcustomemote "
+        val draftBaseline = priorCustom - savedEmote
+        emotePrefs.edit().putStringSet("custom", draftBaseline).commit()
+        try {
+            click("☺ Emoji")
+            click("Emotes")
+            await("fixed Emotes Add control") { findCandidate("Add a custom emote")?.isVisibleToUser == true }
+            click("Add a custom emote")
+            val draftBoard = waitForKeyboard()
+            await("empty emote draft hint") { has("Type an emote") }
+            enterQuery(draftBoard, savedEmote)
+            check(text(normal) == hostAfterGrid + "b")
+            check(emotePrefs.getStringSet("custom", emptySet()).orEmpty() == draftBaseline)
+            click("Cancel")
+            await("cancel returns to Emotes without persistence") { findCandidate("Add a custom emote") != null }
+            check(emotePrefs.getStringSet("custom", emptySet()).orEmpty() == draftBaseline)
+
+            click("Add a custom emote")
+            enterQuery(waitForKeyboard(), savedEmote)
+            click("Save")
+            await("custom emote saves and returns to browser") {
+                findCandidate("Add a custom emote") != null &&
+                    savedEmote in emotePrefs.getStringSet("custom", emptySet()).orEmpty()
+            }
+            check(emotePrefs.getStringSet("custom", emptySet()).orEmpty() == draftBaseline + savedEmote)
+            check(text(normal) == hostAfterGrid + "b") { "Saving an emote inserted host text" }
+
+            click("Add a custom emote")
+            savedEmote.forEach { press(waitForKeyboard(), it.code) }
+            await("duplicate custom draft is identified") { pickerHas("Already exists") }
+            check(findCandidate("Save") == null)
+            click("Cancel")
+            await("duplicate cancel returns to collection") { findCandidate("Add a custom emote") != null }
+            check(text(normal) == hostAfterGrid + "b")
+            click("×")
+            waitForKeyboard()
+            report.appendLine("PASS RK-025 custom emote creation is detached, cancel is non-persistent, exact save is explicit and duplicate save disabled")
+        } finally {
+            emotePrefs.edit().putStringSet("custom", priorCustom).commit()
+        }
     }
 
     private fun runPolishAudit(activity: SetupActivity, normal: EditText) {

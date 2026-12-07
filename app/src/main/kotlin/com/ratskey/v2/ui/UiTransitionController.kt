@@ -15,7 +15,7 @@ internal sealed interface UiMode {
     data object Typing : UiMode
     data class Browsing(val section: SymbolSection) : UiMode
     /** Priority is fixed when search is opened, independent of the result group being viewed. */
-    data class Searching(val priority: SymbolSection) : UiMode
+    data class Searching(val priority: SymbolSection, val creatingEmote: Boolean = false) : UiMode
     data class Filtered(val priority: SymbolSection, val section: SymbolSection = priority) : UiMode
 }
 
@@ -39,6 +39,7 @@ internal sealed interface UiEvent {
     data class OpenBrowser(val section: SymbolSection) : UiEvent
     data class ChangeSection(val section: SymbolSection) : UiEvent
     data object OpenSearch : UiEvent
+    data object CreateEmote : UiEvent
     data object ExpandSearch : UiEvent
     data class ShowOverlay(val overlay: UiOverlay) : UiEvent
     data object HideOverlay : UiEvent
@@ -129,8 +130,12 @@ internal class UiTransitionController {
                 is UiMode.Filtered -> state.copy(mode = UiMode.Searching(mode.priority), overlay = null)
                 else -> null
             }
+            UiEvent.CreateEmote ->
+                if (state.canBrowseSymbols && state.mode == UiMode.Browsing(SymbolSection.EMOTES))
+                    state.copy(mode = UiMode.Searching(SymbolSection.EMOTES, creatingEmote = true), overlay = null)
+                else null
             UiEvent.ExpandSearch ->
-                (state.mode as? UiMode.Searching)?.let {
+                (state.mode as? UiMode.Searching)?.takeUnless { it.creatingEmote }?.let {
                     state.copy(mode = UiMode.Filtered(it.priority), overlay = null)
                 }
             is UiEvent.ShowOverlay -> state.copy(overlay = event.overlay)
@@ -154,10 +159,11 @@ internal class UiTransitionController {
     }
 
     fun acceptsSearch(token: SearchToken): Boolean =
-        editorActive && state.mode is UiMode.Searching &&
+        editorActive && (state.mode as? UiMode.Searching)?.creatingEmote == false &&
             token.editorEpoch == state.editorEpoch && token.revision == state.searchRevision
 
     /** Result insertion is explicit and stays in current picker/search mode. */
     fun canInsertSymbol(editorEpoch: Long = state.editorEpoch): Boolean =
-        editorActive && state.editorEpoch == editorEpoch && state.canBrowseSymbols && state.mode != UiMode.Typing
+        editorActive && state.editorEpoch == editorEpoch && state.canBrowseSymbols &&
+            state.mode != UiMode.Typing && (state.mode as? UiMode.Searching)?.creatingEmote != true
 }

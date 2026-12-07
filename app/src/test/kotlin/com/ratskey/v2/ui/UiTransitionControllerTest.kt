@@ -152,4 +152,42 @@ class UiTransitionControllerTest {
         assertEquals(UiMode.Typing, c.state.mode)
         assertFalse(c.canInsertSymbol())
     }
+
+    @Test
+    fun emoteCreationHasIsolatedDestinationAndNoSearchResultInsertion() {
+        val controller = UiTransitionController()
+        controller.beginEditor(true)
+        controller.request(UiEvent.OpenBrowser(SymbolSection.EMOJI))
+        assertEquals(TransitionResult.REJECTED, controller.request(UiEvent.CreateEmote))
+        controller.request(UiEvent.ChangeSection(SymbolSection.EMOTES))
+        controller.request(UiEvent.OpenSearch)
+        val search = controller.searchChanged()!!
+        controller.request(UiEvent.Back)
+        assertEquals(TransitionResult.DEFERRED, controller.request(UiEvent.CreateEmote, gesturesActive = true))
+        assertEquals(InputDestination.HOST_EDITOR, controller.state.destination)
+        controller.gesturesSettled()
+        assertEquals(UiMode.Searching(SymbolSection.EMOTES, creatingEmote = true), controller.state.mode)
+        assertEquals(InputDestination.QUERY, controller.state.destination)
+        assertFalse(controller.canInsertSymbol())
+        assertFalse(controller.acceptsSearch(search))
+        val draft = controller.searchChanged()!!
+        assertFalse(controller.acceptsSearch(draft))
+        assertEquals(TransitionResult.REJECTED, controller.request(UiEvent.ExpandSearch))
+        controller.request(UiEvent.Back)
+        assertEquals(UiMode.Browsing(SymbolSection.EMOTES), controller.state.mode)
+        assertEquals(InputDestination.HOST_EDITOR, controller.state.destination)
+    }
+
+    @Test
+    fun editorChangeCancelsDeferredEmoteCreation() {
+        val controller = UiTransitionController()
+        controller.beginEditor(true)
+        controller.request(UiEvent.OpenBrowser(SymbolSection.EMOTES))
+        controller.request(UiEvent.CreateEmote, gesturesActive = true)
+        controller.beginEditor(false)
+        assertEquals(TransitionResult.UNCHANGED, controller.gesturesSettled())
+        assertEquals(TransitionResult.REJECTED, controller.request(UiEvent.CreateEmote))
+        assertEquals(UiMode.Typing, controller.state.mode)
+    }
+
 }

@@ -41,4 +41,29 @@ class SymbolCollectionsTest {
         assertEquals("symbol 150", history.first().entry.text)
         assertEquals("symbol 91", history.last().entry.text)
     }
+
+    @Test
+    fun customEmoteValidationPreservesExactWhitespaceAndUnicode() {
+        val custom = setOf("  (ツ)  ", "🦊")
+        assertEquals(EmoteCatalog.SaveIssue.BLANK, EmoteCatalog.issue("  \n\t", custom))
+        assertEquals(EmoteCatalog.SaveIssue.TOO_LONG, EmoteCatalog.issue("x".repeat(513), custom))
+        assertNull(EmoteCatalog.issue("x".repeat(512), custom))
+        assertEquals(EmoteCatalog.SaveIssue.DUPLICATE, EmoteCatalog.issue("(◕‿◕)", custom))
+        assertEquals(EmoteCatalog.SaveIssue.DUPLICATE, EmoteCatalog.issue("  (ツ)  ", custom))
+        assertNull(EmoteCatalog.issue("(ツ)", custom))
+        assertNull(EmoteCatalog.issue("  🐱  ", custom))
+        assertEquals(custom, EmoteCatalog.entries("", custom, customOnly = true).map { it.text }.toSet())
+    }
+
+    @Test
+    fun customPageRevealsNewEntryWithoutChangingDefaultOrdering() {
+        val newEmote = "zz(ツ)zz"
+        val custom = (1..200).map { "custom%03d".format(it) }.toSet() + newEmote
+        val customEntries = EmoteCatalog.entries("", custom, customOnly = true, firstCustom = newEmote)
+        assertEquals(newEmote, customEntries.first().text)
+        assertEquals(custom, customEntries.map { it.text }.toSet())
+        assertEquals("(◕‿◕)", EmoteCatalog.entries("", custom).first().text)
+        assertEquals(newEmote, EmoteCatalog.entries(newEmote, custom).single().text)
+    }
+
 }
