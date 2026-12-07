@@ -607,6 +607,8 @@ class TypingSession(
                             recentInsertion = insertion
                             typingDiagnostic(if (insertion is SwipeInsertion) DiagnosticMetric.INSERTION_SPAN_VERIFIED
                                 else DiagnosticMetric.INSERTION_SPAN_UNVERIFIED)
+                        } else {
+                            typingDiagnostic(DiagnosticMetric.INSERTION_POLICY_INELIGIBLE)
                         }
                         if (owns(owner)) publishCandidates(choices, null)
                     } else {
@@ -1233,6 +1235,12 @@ class TypingSession(
         if (recalled != null) clearCandidates()
         if (!recallEligible) {
             typingDiagnostic(DiagnosticMetric.RECALL_POLICY_INELIGIBLE)
+            typingDiagnostic(when {
+                policy.classless -> DiagnosticMetric.RECALL_INELIGIBLE_CLASSLESS
+                policy.address -> DiagnosticMetric.RECALL_INELIGIBLE_ADDRESS
+                !policy.suggestions -> DiagnosticMetric.RECALL_INELIGIBLE_NO_SUGGESTIONS
+                else -> DiagnosticMetric.RECALL_INELIGIBLE_OTHER
+            })
             return
         }
         if (trackpad.active || composing.isNotEmpty() || !selection.canResume(cursor, cursor)) return

@@ -50,3 +50,6 @@ internal class ShiftState {
         lastTap = Long.MIN_VALUE
     }
 }
+
+/** Automatic one-shot Shift requests the initial capital only, not the engine's all-caps signal. */
+internal fun gestureEndCapital(capital: Boolean, automatic: Boolean): Boolean = capital && !automatic

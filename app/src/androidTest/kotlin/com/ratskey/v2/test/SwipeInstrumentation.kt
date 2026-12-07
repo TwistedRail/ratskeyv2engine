@@ -748,6 +748,26 @@ class SwipeInstrumentation : Instrumentation() {
                 inject(start, end, MotionEvent.ACTION_UP, listOf(0 to path.last()))
                 return swipe.finish(end)
             }
+            // Automatic one-shot Shift should capitalize only the first letter of an actual swipe.
+            val priorSwipeCap = settings.getBoolean("auto_cap", false)
+            try {
+                settings.edit().putBoolean("auto_cap", true).commit()
+                focus(activity, password)
+                runOnMainSync { normal.setText("") }
+                focus(activity, normal)
+                waitForKeyboard()
+                val lowerWord = engine.analyze(listOf(performSwipe("cat"))).candidates.first().word
+                val initialCapital = lowerWord.replaceFirstChar { it.uppercase(java.util.Locale.ROOT) }
+                check(initialCapital != lowerWord.uppercase(java.util.Locale.ROOT))
+                await("automatic swipe capitalization is initial-letter only") { text(normal) == initialCapital }
+                report.appendLine("PASS live automatic swipe capitalization uses initial letter, not all caps")
+            } finally {
+                settings.edit().putBoolean("auto_cap", priorSwipeCap).commit()
+                focus(activity, password)
+                runOnMainSync { normal.setText("") }
+                focus(activity, normal)
+                waitForKeyboard()
+            }
             // A tap and a later swipe must share the same unfinished word, even after restart.
             fun mixedSwipe(restart: Boolean): String {
                 val down = SystemClock.uptimeMillis()

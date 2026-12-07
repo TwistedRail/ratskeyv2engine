@@ -101,19 +101,8 @@ internal class TrackpadTouchController(
     private fun move(id: Int, x: Float, y: Float) {
         val delta = contacts.move(id, x, y) ?: return
         if (events.onTrackpadMove(delta.x, delta.y)) events.onFeedback(FeedbackEvent.CURSOR)
-        val band = 16 * density
-        val nextX =
-            when {
-                x < band -> -1
-                x > view.width - band -> 1
-                else -> 0
-            }
-        val nextY =
-            when {
-                y < band -> -1
-                y > view.height - band -> 1
-                else -> 0
-            }
+        val nextX = TrackpadEdgePolicy.horizontal(x, view.width, density)
+        val nextY = TrackpadEdgePolicy.vertical(y, view.height, density)
         if (nextX != edgeX || nextY != edgeY) {
             stopEdge()
             edgeX = nextX

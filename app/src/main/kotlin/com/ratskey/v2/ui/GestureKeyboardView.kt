@@ -21,6 +21,7 @@ import com.ratskey.v2.data.FontRepository
 import com.ratskey.v2.data.ThemeStore
 import com.ratskey.v2.data.TrailSettings
 import com.ratskey.v2.data.TrailStyle
+import com.ratskey.v2.ime.gestureEndCapital
 import com.ratskey.v2.ime.FeedbackEvent
 import com.ratskey.v2.ime.ShiftMode
 import com.ratskey.v2.layout.KeyboardLayout
@@ -915,6 +916,7 @@ class GestureKeyboardView(
                         recognition,
                         events.capital(),
                         shown.keys.first().geometry.height * 2f,
+                        capitalEnd = gestureEndCapital(events.capital(), events.automaticCapital()),
                     )
                 else null
             if (split != null && shown != null) {
@@ -971,7 +973,7 @@ class GestureKeyboardView(
         }
         val trace =
             if (pointer.tracked && !pointer.consumed)
-                session.end(id, x, y, event.eventTime, events.capital())
+                session.end(id, x, y, event.eventTime, gestureEndCapital(events.capital(), events.automaticCapital()))
             else null
         if (!pointer.consumed && trace != null && trace.keys.size > 1 &&
             pointer.trailSettings.style != TrailStyle.OFF && !events.sensitiveField()) {

@@ -82,4 +82,16 @@ class MultiTouchSessionTest {
         assertFalse(tracker.hasActivePointers)
         assertTrue(tracker.finishBatch().isEmpty())
     }
+    @Test fun splitCanPreserveCapitalStartWithoutAllCapsAtEnd() {
+        val tracker = MultiTouchSession()
+        tracker.begin(3, 100, 25f, 35f, geometry, true)
+        val first = tracker.splitDiscontinuity(3, 75f, 35f, 150, geometry, true, 20f,
+            capitalEnd = false)!!
+        assertTrue(first.capitalStart)
+        assertFalse(first.capitalEnd)
+        val next = tracker.end(3, 75f, 35f, 200, false)!!
+        assertTrue(next.capitalStart)
+        assertFalse(next.capitalEnd)
+    }
+
 }

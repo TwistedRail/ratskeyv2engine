@@ -51,12 +51,13 @@ class MultiTouchSession {
         geometry: KeyboardGeometry,
         capital: Boolean,
         threshold: Float,
+        capitalEnd: Boolean = capital,
     ): GestureTrace? {
         val builder = active[pointerId] ?: return null
         val previous = builder.lastAcceptedPoint ?: return null
         if (distance(previous, GesturePoint(x.toInt(), y.toInt())) <= threshold) return null
         active.remove(pointerId)
-        val finished = builder.finish(time - 1, capitalEnd = capital)
+        val finished = builder.finish(time - 1, capitalEnd = capitalEnd)
         completed.add(finished)
         begin(pointerId, time, x, y, geometry, capital)
         return finished
