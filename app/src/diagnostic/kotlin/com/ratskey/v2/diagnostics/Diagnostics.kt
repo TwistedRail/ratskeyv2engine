@@ -21,6 +21,7 @@ internal object Diagnostics {
     private const val LIMIT_MS = 30 * 60 * 1000L
     private const val CHECKPOINT_MS = 15_000L
     private const val STORE = "safe_diagnostic_summary_v1"
+    private const val MANUAL_SAMPLES = "explicit_manual_test_samples"
     private var context: Context? = null
     private var stats: DiagnosticStats? = null
     private var startedAt = 0L
@@ -61,6 +62,7 @@ internal object Diagnostics {
         trace = DiagnosticTrackpadTrace()
         experiment = mode
         stats = DiagnosticStats()
+        owner.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().remove(MANUAL_SAMPLES).apply()
         sampleHeap()
         persist()
         handler.postDelayed(checkpoint, CHECKPOINT_MS)
@@ -132,7 +134,26 @@ internal object Diagnostics {
     fun hasSummary(owner: Context): Boolean = BuildConfig.PRIVATE_DIAGNOSTICS &&
         owner.getSharedPreferences(STORE, Context.MODE_PRIVATE).contains("duration_ms")
 
-    /** Export fixed aggregates and a bounded stage timeline; legacy diagnostic files are never read. */
+    /** Called only from the diagnostic activity's explicit Save button. No editor or clipboard reads. */
+    @Synchronized
+    fun saveManualSample(owner: Context, label: String, expected: String, observed: String): Boolean {
+        if (!hasSummary(owner)) return false
+        val prefs = owner.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+        val saved = prefs.getString(MANUAL_SAMPLES, "").orEmpty()
+        val appended = ManualTestSamples.append(saved, label, expected, observed) ?: return false
+        prefs.edit().putString(MANUAL_SAMPLES, appended).apply()
+        return true
+    }
+
+    fun manualSampleCount(owner: Context): Int = ManualTestSamples.count(
+        owner.getSharedPreferences(STORE, Context.MODE_PRIVATE).getString(MANUAL_SAMPLES, "").orEmpty())
+
+    @Synchronized
+    fun clearManualSamples(owner: Context) {
+        owner.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().remove(MANUAL_SAMPLES).apply()
+    }
+
+    /** Export fixed aggregates, a bounded stage timeline and only deliberately submitted test observations. */
     @Synchronized
     fun snapshot(owner: Context): Map<String, String> {
         if (!BuildConfig.PRIVATE_DIAGNOSTICS) return emptyMap()
@@ -143,13 +164,17 @@ internal object Diagnostics {
             put("README.txt", "RatsKey Diagnostics ${BuildConfig.VERSION_NAME}\n" +
                 "Duration (ms): ${prefs.getLong("duration_ms", 0)}\n" +
                 "Geometry experiment: ${prefs.getString("geometry_mode", "PLATFORM_DEFAULT")}\n" +
-                "Aggregate counts and a bounded timeline of trackpad activation stages. No typed content, keys, passwords, host identifiers, individual movement events or clipboard contents.\n" +
+                "Aggregate counts and a bounded timeline of trackpad activation stages. No automatically collected typed content, keys, passwords, host identifiers, individual movement events or clipboard contents.\n" +
+                "If manual-test-results.txt is present, it contains only synthetic examples explicitly submitted through the diagnostic test-result form. Keep it private.\n" +
                 "If the process was interrupted, this is the last checkpoint.\n")
             DiagnosticStats.domains.forEach { domain ->
                 prefs.getString(domain, null)?.let { put("$domain.csv", it) }
             }
             put("trackpad-stages.csv", prefs.getString("trackpad_stages", "sequence,elapsed_ms,stage\n")!!)
             put("process-exits.csv", exitSummary(owner, prefs.getLong("capture_started_wall", 0L)))
+            prefs.getString(MANUAL_SAMPLES, null)?.takeIf { it.isNotEmpty() }?.let {
+                put("manual-test-results.txt", "Explicitly submitted synthetic examples. No background text capture.\n\n$it")
+            }
 
         }
     }

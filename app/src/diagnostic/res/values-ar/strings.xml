@@ -1,6 +1,6 @@
 <resources><string name="app_name">RatsKey Diagnostics (PRIVATE)</string>
     <string name="diag_title">التشخيص الخاص</string>
-    <string name="diag_description">ابدأ جلسة تشخيص صريحة ثم استخدم لوحة المفاتيح وأوقفها وصدّر الملخصات. يتوقف التسجيل بعد 30 دقيقة أو إغلاق العملية. لا تُجمع النصوص أو كلمات المرور أو هويات التطبيقات أو أحداث الكتابة الفردية أو محتوى الحافظة. بدء جلسة جديدة يستبدل الملخص السابق.</string>
+    <string name="diag_description">ابدأ جلسة تشخيص صريحة ثم استخدم لوحة المفاتيح وأوقفها وصدّر الملخصات. يتوقف التسجيل بعد 30 دقيقة أو إغلاق العملية. لا تُجمع النصوص أو كلمات المرور أو هويات التطبيقات أو أحداث الكتابة الفردية أو محتوى الحافظة تلقائيًا. بدء جلسة جديدة يستبدل الملخص السابق.</string>
     <string name="diag_start">بدء جلسة جديدة</string>
     <string name="diag_stop">إيقاف التسجيل</string>
     <string name="diag_export">تصدير ملخص ZIP</string>
@@ -19,4 +19,15 @@
     <string name="diag_mode_relative">التتبع النسبي فقط</string>
     <string name="diag_mode_monitor">مراقبة المؤشر فقط</string>
     <string name="diag_mode_full">الهندسة المكانية الكاملة (تجريبي)</string>
+    <string name="diag_sample_title">نتائج الاختبار الاصطناعية</string>
+    <string name="diag_sample_note">أدخل أو ألصق نص الاختبار الوهمي الذي تختار مشاركته فقط. احفظ كل اختبار صراحة؛ لا يتم تسجيل النص من التطبيقات الأخرى. ابدأ جلسة أولاً. بدء جلسة جديدة يمحو النتائج المحفوظة السابقة.</string>
+    <string name="diag_sample_label">اسم الاختبار (مثل Keep، RK-022)</string>
+    <string name="diag_sample_expected">الناتج المتوقع (نص وهمي)</string>
+    <string name="diag_sample_observed">الناتج الفعلي (نص وهمي)</string>
+    <string name="diag_sample_save">احفظ نتيجة هذا الاختبار</string>
+    <string name="diag_sample_saved">تم حفظ نتيجة الاختبار للتصدير الخاص</string>
+    <string name="diag_sample_invalid">أدخل اسم الاختبار واجعل كل ناتج في حدود 512 حرفًا. الحد الأقصى 16 نتيجة محفوظة.</string>
+    <string name="diag_sample_count">النتائج المحفوظة: %1$d / %2$d</string>
+    <string name="diag_sample_clear">امحُ نتائج الاختبار المحفوظة</string>
+    <string name="diag_sample_clear_confirm">هل تريد إزالة جميع نتائج الاختبار المحفوظة صراحةً من هذه الجلسة؟</string>
 </resources>

@@ -58,6 +58,18 @@ internal object DiagnosticsAudit {
             }
         }
         check(unzipped == files)
-        return "PASS diagnostic isolation, explicit capture, bounded aggregate summaries, stopped recording and ZIP export"
+        check(Diagnostics.manualSampleCount(context) == 0)
+        check(Diagnostics.saveManualSample(context, "Synthetic RK-022", "Hello", "HELLO"))
+        check(Diagnostics.manualSampleCount(context) == 1)
+        val submitted = Diagnostics.snapshot(context)
+        check(submitted.getValue("manual-test-results.txt").contains("Observed: \"HELLO\""))
+        check(submitted.keys == files.keys + "manual-test-results.txt")
+        Diagnostics.clearManualSamples(context)
+        check("manual-test-results.txt" !in Diagnostics.snapshot(context))
+        check(Diagnostics.saveManualSample(context, "Synthetic deletion", "", ""))
+        Diagnostics.start(context)
+        check(Diagnostics.manualSampleCount(context) == 0)
+        Diagnostics.stop()
+        return "PASS diagnostic isolation, explicit capture, bounded aggregate summaries, stopped recording, ZIP export and explicitly submitted synthetic results"
     }
 }

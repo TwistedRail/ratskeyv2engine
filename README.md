@@ -31,7 +31,7 @@ The diagnostic recorder, UI, resources and exporter exist only in `app/src/diagn
 Other variants compile inert shared hooks from `app/src/nonDiagnostic/` and have no diagnostic screen,
 capture, export or experimental geometry control. The diagnostic APK defaults to capture off; use
 **System & Privacy → Private diagnostics** to start, stop and export a bounded aggregate summary.
-Diagnostic exports contain no typed text or raw keystrokes. Keep exported ZIPs and extracted files
+Diagnostic metrics contain no automatically recorded text or raw keystrokes. The optional synthetic test-results form exports only examples explicitly saved by the tester. Keep exported ZIPs and extracted files
 in the local `diagnostic-exports/` directory, which is ignored by Git. Do not add captures to issues,
 releases or source control. No Internet permission is needed by any variant.
 

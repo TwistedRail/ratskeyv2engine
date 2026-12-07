@@ -4,6 +4,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
+import android.text.InputFilter
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -15,6 +19,7 @@ import com.ratskey.v2.ui.settings.designsystem.SettingsChrome
 /** No background collection starts until the tester explicitly opts in here. */
 internal class DiagnosticsActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var sampleStatus: TextView
     private var pendingMode = DiagnosticGeometryMode.PLATFORM_DEFAULT
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,10 +76,54 @@ internal class DiagnosticsActivity : Activity() {
             Diagnostics.setShowGrid(this, it)
         })
         root.addView(chrome.text(getString(R.string.diag_grid_note), 13f, muted = true))
+        addManualSampleForm(chrome, root)
         root.addView(chrome.button(getString(R.string.action_back)) { finish() },
             LinearLayout.LayoutParams(-1, -2))
         setContentView(ScrollView(this).apply { addView(root) })
         refresh()
+    }
+
+    private fun addManualSampleForm(chrome: SettingsChrome, root: LinearLayout) {
+        val card = chrome.card(root, getString(R.string.diag_sample_title))
+        card.addView(chrome.text(getString(R.string.diag_sample_note), 13f, muted = true))
+        sampleStatus = chrome.text("", 13f, muted = true)
+        card.addView(sampleStatus)
+
+        fun field(hintRes: Int, limit: Int, multiline: Boolean): EditText = EditText(this).apply {
+            hint = getString(hintRes)
+            setTextColor(chrome.tokens.primaryText)
+            setHintTextColor(chrome.tokens.mutedText)
+            textSize = 15f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+                (if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
+            // This form is an explicit report, not a normal-editor typing test. Keep its
+            // contents out of the keyboard's learning/history and automatic state restore.
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            filters = arrayOf(InputFilter.LengthFilter(limit))
+            setSaveEnabled(false)
+            minLines = if (multiline) 2 else 1
+            maxLines = if (multiline) 5 else 1
+        }
+        val label = field(R.string.diag_sample_label, ManualTestSamples.MAX_LABEL, false)
+        val expected = field(R.string.diag_sample_expected, ManualTestSamples.MAX_TEXT, true)
+        val observed = field(R.string.diag_sample_observed, ManualTestSamples.MAX_TEXT, true)
+        for (view in listOf(label, expected, observed)) card.addView(view, LinearLayout.LayoutParams(-1, -2))
+        chrome.addRow(card, chrome.button(getString(R.string.diag_sample_save)) {
+            if (!Diagnostics.hasSummary(this)) {
+                Toast.makeText(this, R.string.diag_empty, Toast.LENGTH_SHORT).show()
+            } else if (Diagnostics.saveManualSample(this, label.text.toString(), expected.text.toString(), observed.text.toString())) {
+                label.setText(""); expected.setText(""); observed.setText("")
+                refresh()
+                Toast.makeText(this, R.string.diag_sample_saved, Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, R.string.diag_sample_invalid, Toast.LENGTH_LONG).show()
+            }
+        })
+        chrome.addRow(card, chrome.button(getString(R.string.diag_sample_clear)) {
+            AlertDialog.Builder(this).setMessage(R.string.diag_sample_clear_confirm)
+                .setPositiveButton(android.R.string.ok) { _, _ -> Diagnostics.clearManualSamples(this); refresh() }
+                .setNegativeButton(R.string.action_cancel, null).show().also(chrome::styleDialog)
+        })
     }
 
     override fun onResume() {
@@ -92,6 +141,8 @@ internal class DiagnosticsActivity : Activity() {
     private fun refresh() {
         status.setText(if (Diagnostics.active) R.string.diag_active
             else if (Diagnostics.hasSummary(this)) R.string.diag_stopped else R.string.diag_idle)
+        if (::sampleStatus.isInitialized) sampleStatus.text = getString(R.string.diag_sample_count,
+            Diagnostics.manualSampleCount(this), ManualTestSamples.MAX_SAMPLES)
     }
 
     @Deprecated("Activity result used for Android document picker")
