@@ -17,6 +17,7 @@ import android.inputmethodservice.InputMethodService
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -149,6 +150,23 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
     private var queryConnection: SearchQueryConnection? = null
     private var querySession: TypingSession? = null
     private val activeSession get() = if (searching) querySession else session
+    // One short-lived route for the entire temporary symbol interaction. Never
+    // resolve a later secondary tap against a newly focused editor or query.
+    private data class SymbolDragRoute(val session: TypingSession, val epoch: Long, val query: Boolean,
+        val connection: InputConnection)
+    private var symbolDragRoute: SymbolDragRoute? = null
+
+    private fun symbolConnection(): InputConnection? = if (searching) queryConnection else currentInputConnection
+
+    private fun ownsSymbolRoute(route: SymbolDragRoute): Boolean =
+        symbolDragRoute === route && activeSession === route.session && ui.state.editorEpoch == route.epoch &&
+            searching == route.query && symbolConnection() === route.connection
+
+    private fun clearSymbolRoute() {
+        val route = symbolDragRoute ?: return
+        symbolDragRoute = null
+        if (route.query) querySymbols = 0 else hostSymbols = 0
+    }
     private var queryCandidates = emptyList<WordCandidate>()
     private var searchGroups = emptyList<SymbolResultGroup>()
     private var searchPending = false
@@ -219,6 +237,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
     }
 
     override fun onCreateInputView(): View {
+        clearSymbolRoute()
         cancelDeferredSelection()
         if (::keyboard.isInitialized) {
             closePicker(updateHostLanguage = false)
@@ -276,6 +295,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        clearSymbolRoute()
         refreshFeedback()
         if (::keyboard.isInitialized) {
             if (keyboard.isSymbolDragActive) {
@@ -371,6 +391,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
     }
 
     private fun endHostEditor() {
+        clearSymbolRoute()
         cancelDeferredSelection()
         closePicker(updateHostLanguage = false)
         ui.endEditor()
@@ -388,6 +409,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     override fun onFinishInputView(finishingInput: Boolean) {
         Diagnostics.record(DiagnosticMetric.VIEW_FINISH)
+        clearSymbolRoute()
         dismissPopup()
         closePicker(updateHostLanguage = false)
         session.endTrackpad()
@@ -470,7 +492,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    private fun renderLayout() {
+    private fun renderLayout(preserveSymbolDrag: Boolean = false) {
         if (destroyed || !::keyboard.isInitialized) return
         keyboard.heightStep = prefs.getInt(keyboard.heightPreferenceKey(), 0)
         val (display, alpha) = layouts.names(language, layoutOverride)
@@ -485,7 +507,8 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
         keyboard.theme = themes.active().forTypingLanguage(language.code)
         root.background = ThemeSurface(keyboard.theme.deck, keyboard.theme.deckFill)
         refreshTypography()
-        keyboard.showLayout(selected, alpha, "${language.code}:${editorPolicy.literal}:${editorPolicy.webAddress}:$symbols:$searching")
+        keyboard.showLayout(selected, alpha, "${language.code}:${editorPolicy.literal}:${editorPolicy.webAddress}:$symbols:$searching",
+            preserveSymbolDrag = preserveSymbolDrag)
         keyboard.refreshShiftIndicator()
         activeSession?.setGeometry(keyboard.recognitionGeometry)
         keyboard.post {
@@ -506,6 +529,8 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     override fun capital() = shift.capital
 
+    override fun automaticCapital() = shift.automaticCapital
+
     override fun shiftMode() = shift.mode
 
     private fun normalDictionaryField() =
@@ -516,22 +541,53 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
 
     override fun onSymbolDragStart(): Boolean {
         if (symbols != 0 || (!searching && (editorPolicy.numeric || editorPolicy.phone))) return false
+        val route = SymbolDragRoute(activeSession ?: return false, ui.state.editorEpoch, searching,
+            symbolConnection() ?: return false)
+        symbolDragRoute = route
+        route.session.cancelImmediateEdit()
         symbols = 1
         renderLayout()
+        if (!ownsSymbolRoute(route)) {
+            if (symbolDragRoute === route) clearSymbolRoute()
+            return false
+        }
+        return true
+    }
+
+    override fun onSymbolDragPage(): Boolean {
+        val route = symbolDragRoute ?: return false
+        if (!ownsSymbolRoute(route) || symbols !in 1..2) return false
+        symbols = if (symbols == 2) 1 else 2
+        renderLayout(preserveSymbolDrag = true)
+        if (!ownsSymbolRoute(route) || !keyboard.isSymbolDragActive) return false
+        feedback.emit(FeedbackEvent.KEY)
+        return true
+    }
+
+    override fun onSymbolDragCommit(code: Int): Boolean {
+        val route = symbolDragRoute ?: return false
+        if (!ownsSymbolRoute(route) || symbols !in 1..2) return false
+        if (!route.session.insertTemporarySymbol(code) || !ownsSymbolRoute(route)) return false
+        feedback.emit(FeedbackEvent.KEY)
         return true
     }
 
     override fun onSymbolDragEnd(code: Int?, keepOpen: Boolean) {
-        if (keepOpen) return
-        if (code != null) {
-            activeSession?.insertAlternate(String(Character.toChars(code)))
-            feedback.emit(FeedbackEvent.KEY)
+        val route = symbolDragRoute ?: return
+        if (code != null && ownsSymbolRoute(route)) onSymbolDragCommit(code)
+        // A synchronous editor callback may already have abandoned this route.
+        if (symbolDragRoute !== route) return
+        if (keepOpen && ownsSymbolRoute(route)) {
+            symbolDragRoute = null
+            return
         }
-        symbols = 0
-        renderLayout()
+        val wasCurrent = route.query == searching
+        clearSymbolRoute()
+        if (wasCurrent) renderLayout()
     }
 
     override fun onModifier(code: Int) {
+        activeSession?.cancelImmediateEdit()
         when (code) {
             -1 -> {
                 shift.tap(android.os.SystemClock.uptimeMillis())
@@ -1266,6 +1322,10 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
     }
 
     private fun endSearch(updateHostLanguage: Boolean = true) {
+        if (symbolDragRoute?.query == true) {
+            clearSymbolRoute()
+            if (::keyboard.isInitialized) keyboard.resetTouches()
+        }
         if (searchUsed) searchPipeline.clear()
         querySession?.end()
         querySession = null

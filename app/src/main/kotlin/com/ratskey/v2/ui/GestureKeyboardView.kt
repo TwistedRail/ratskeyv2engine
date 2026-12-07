@@ -29,7 +29,12 @@ import com.ratskey.v2.layout.PositionedKey
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-data class KeyTap(val key: PositionedKey, val capital: Boolean, val trace: GestureTrace?)
+data class KeyTap(
+    val key: PositionedKey,
+    val capital: Boolean,
+    val trace: GestureTrace?,
+    val automaticCapital: Boolean = false,
+)
 
 data class TouchBatch(val taps: List<KeyTap>, val traces: List<GestureTrace>, val gesture: Boolean)
 
@@ -42,6 +47,8 @@ class GestureKeyboardView(
 ) : View(context) {
     interface Events {
         fun capital(): Boolean
+
+        fun automaticCapital(): Boolean = false
 
         fun shiftMode(): ShiftMode
 
@@ -91,6 +98,10 @@ class GestureKeyboardView(
 
         fun onSymbolDragStart(): Boolean = false
 
+        fun onSymbolDragPage(): Boolean = false
+
+        fun onSymbolDragCommit(code: Int): Boolean = false
+
         fun onSymbolDragEnd(code: Int?, keepOpen: Boolean) {}
     }
 
@@ -99,6 +110,7 @@ class GestureKeyboardView(
         val x: Float,
         val y: Float,
         val capital: Boolean,
+        val automaticCapital: Boolean,
         val tracked: Boolean,
         val modifier: Boolean,
         val trail: Path,
@@ -117,6 +129,9 @@ class GestureKeyboardView(
 
     private var symbolDrag: SymbolDrag? = null
     private var symbolTarget: PositionedKey? = null
+    // On owner release there may still be a secondary/extra finger touching the view.
+    // Never feed the tail of that modal gesture into alphabet recognition.
+    private var swallowSymbolContacts = false
     val isSymbolDragActive: Boolean
         get() = symbolDrag != null
 
@@ -131,7 +146,7 @@ class GestureKeyboardView(
                 if (hasActiveInteraction) false else {
                     events.onFeedback(FeedbackEvent.KEY)
                     if (key.spec.code in setOf(-1, -2, -6)) events.onModifier(key.spec.code)
-                    else events.onBatch(TouchBatch(listOf(KeyTap(key, events.capital(), null)), emptyList(), false))
+                    else events.onBatch(TouchBatch(listOf(KeyTap(key, events.capital(), null, events.automaticCapital())), emptyList(), false))
                     true
                 }
             },
@@ -328,7 +343,7 @@ class GestureKeyboardView(
     val recognitionGeometry
         get() = alpha?.geometry
 
-    fun showLayout(displayName: String, alphaName: String, hintContext: String = "") {
+    fun showLayout(displayName: String, alphaName: String, hintContext: String = "", preserveSymbolDrag: Boolean = false) {
         val hintsChanged = this.hintContext != hintContext
         this.hintContext = hintContext
         if (this.displayName == displayName && this.alphaName == alphaName && display != null) {
@@ -336,15 +351,18 @@ class GestureKeyboardView(
             invalidate()
             return
         }
-        resetTouches()
+        val preserve = preserveSymbolDrag && symbolDrag != null && alphaName == this.alphaName &&
+            (this.displayName == "kbd_alt" && displayName == "kbd_alt2" ||
+                this.displayName == "kbd_alt2" && displayName == "kbd_alt")
+        if (!preserve) resetTouches()
         this.displayName = displayName
         this.alphaName = alphaName
-        rebuild(width)
+        rebuild(width, preserve)
         requestLayout()
         invalidate()
     }
 
-    private fun rebuild(width: Int) {
+    private fun rebuild(width: Int, preserveSymbolDrag: Boolean = false) {
         if (width <= 0) return
         val metrics = resources.displayMetrics
         val dpi = (metrics.xdpi + metrics.ydpi) / 2f
@@ -377,7 +395,13 @@ class GestureKeyboardView(
                 builtAlpha == alphaName
         )
             return
-        if (display != null && (builtWidth != width || builtHeight != rowHeight)) resetTouches()
+        if (display != null && (builtWidth != width || builtHeight != rowHeight) &&
+            !(preserveSymbolDrag && builtWidth == width)) {
+            val wasSymbolDrag = symbolDrag != null
+            resetTouches()
+            // Aborting a modal drag may synchronously restore the alphabet layout.
+            if (wasSymbolDrag) return
+        }
         display = layouts.build(displayName, width, rowHeight)
         alpha = layouts.build(alphaName, width, rowHeight)
         builtWidth = width
@@ -770,7 +794,7 @@ class GestureKeyboardView(
                 Character.isLetter(key.spec.code)
         val trailSettings = trailAppearance.trail(trailIndex++)
         val pointer =
-            Pointer(key, x, y, capital, tracked, modifier, Path().apply { moveTo(x, y) },
+            Pointer(key, x, y, capital, events.automaticCapital(), tracked, modifier, Path().apply { moveTo(x, y) },
                 trailSettings, reducedTrailMotion())
         active[id] = pointer
         events.onFeedback(FeedbackEvent.KEY)
@@ -896,7 +920,7 @@ class GestureKeyboardView(
             if (split != null && shown != null) {
                 val last = shown.geometry.hit(split.path.last())
                 val key = shown.keys.first { it.geometry === last }
-                taps.add(KeyTap(key, pointer.capital, split))
+                taps.add(KeyTap(key, pointer.capital, split, pointer.automaticCapital))
                 pointer.key = shown.hit(x, y)
                 appendTrail(pointer, x, y, previousX, previousY, discontinuity = true)
             } else {
@@ -956,7 +980,7 @@ class GestureKeyboardView(
                 android.os.SystemClock.uptimeMillis(), pointer.reducedMotion))
         }
         if (!pointer.consumed) {
-            val tap = KeyTap(pointer.key, pointer.capital, trace)
+            val tap = KeyTap(pointer.key, pointer.capital, trace, pointer.automaticCapital)
             // Deliver ordinary taps on their own release, not the last pointer's release.
             // A later swipe can still combine the already-composed trace with its other traces.
             if (
@@ -975,40 +999,87 @@ class GestureKeyboardView(
         }
     }
 
+    // MotionEvent.rawX/rawY refer to index zero on older Android. The shared translation
+    // keeps coordinates stable when pointer indices reorder or the keyboard changes height.
+    private fun rawX(event: MotionEvent, index: Int) = event.rawX - event.x + event.getX(index)
+    private fun rawY(event: MotionEvent, index: Int) = event.rawY - event.y + event.getY(index)
+
+    private fun symbolKey(event: MotionEvent, index: Int): PositionedKey? {
+        val x = event.getX(index)
+        val y = event.getY(index)
+        val layout = display ?: return null
+        return if (x >= 0 && x < builtWidth && y >= 0 && y < rowHeight * layout.rows)
+            layout.hit(x, y) else null
+    }
+
+    private fun finishSymbolDrag(result: SymbolDrag.Result, swallow: Boolean) {
+        symbolDrag = null
+        symbolTarget = null
+        swallowSymbolContacts = swallow
+        when (result) {
+            SymbolDrag.Result.KeepOpen -> events.onSymbolDragEnd(null, true)
+            SymbolDrag.Result.Cancel -> events.onSymbolDragEnd(null, false)
+            is SymbolDrag.Result.Commit -> events.onSymbolDragEnd(result.code, false)
+        }
+    }
+
     private fun handleSymbolDrag(event: MotionEvent): Boolean {
         val drag = symbolDrag ?: return false
-        val index = event.findPointerIndex(drag.pointerId)
-        if (
-            event.actionMasked == MotionEvent.ACTION_CANCEL ||
-                index < 0 ||
-                event.actionMasked == MotionEvent.ACTION_POINTER_DOWN
-        ) {
-            symbolDrag = null
-            symbolTarget = null
-            events.onSymbolDragEnd(null, false)
+        val ownerIndex = event.findPointerIndex(drag.pointerId)
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_CANCEL || ownerIndex < 0 || action == MotionEvent.ACTION_DOWN) {
+            finishSymbolDrag(SymbolDrag.Result.Cancel, true)
             invalidate()
             return true
         }
-        val x = event.getX(index)
-        val y = event.getY(index)
-        // Arabic uses five rows while symbols uses four. Measure motion in screen
-        // coordinates so layout resizing under a stationary finger cannot become a drag.
-        drag.update(event.rawX, event.rawY)
-        symbolTarget =
-            if (drag.moved && x >= 0 && x < width && y >= 0 && y < height)
-                display?.hit(x, y)?.takeIf { it.spec.code >= 32 }
-            else null
-        if (
-            event.actionMasked == MotionEvent.ACTION_UP ||
-                (event.actionMasked == MotionEvent.ACTION_POINTER_UP && event.actionIndex == index)
-        ) {
-            val result = drag.result(symbolTarget?.spec?.code)
-            symbolDrag = null
-            symbolTarget = null
-            when (result) {
-                SymbolDrag.Result.KeepOpen -> events.onSymbolDragEnd(null, true)
-                SymbolDrag.Result.Cancel -> events.onSymbolDragEnd(null, false)
-                is SymbolDrag.Result.Commit -> events.onSymbolDragEnd(result.code, false)
+        val ownerKey = symbolKey(event, ownerIndex)
+        when (action) {
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val index = event.actionIndex
+                val id = event.getPointerId(index)
+                val key = symbolKey(event, index)
+                drag.secondaryDown(id, rawX(event, index), rawY(event, index), key?.spec?.code)
+                symbolTarget = key?.takeIf { drag.secondaryHighlight(id, it.spec.code) }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (drag.ownerMove(rawX(event, ownerIndex), rawY(event, ownerIndex), ownerKey?.spec?.code)) {
+                    symbolTarget = null
+                    if (!events.onSymbolDragPage() && symbolDrag === drag)
+                        finishSymbolDrag(SymbolDrag.Result.Cancel, true)
+                } else {
+                    symbolTarget = ownerKey?.takeIf { drag.ownerHighlight(it.spec.code) }
+                    val secondary = drag.secondaryPointerId
+                    if (secondary != null) {
+                        val index = event.findPointerIndex(secondary)
+                        if (index < 0) finishSymbolDrag(SymbolDrag.Result.Cancel, true)
+                        else {
+                            val key = symbolKey(event, index)
+                            drag.secondaryMove(secondary, rawX(event, index), rawY(event, index), key?.spec?.code)
+                            symbolTarget = key?.takeIf { drag.secondaryHighlight(secondary, it.spec.code) }
+                        }
+                    }
+                }
+            }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                val index = event.actionIndex
+                val id = event.getPointerId(index)
+                if (id == drag.pointerId) {
+                    drag.ownerMove(rawX(event, ownerIndex), rawY(event, ownerIndex), ownerKey?.spec?.code,
+                        allowPageSwitch = false)
+                    val result = drag.result(ownerKey?.spec?.code,
+                        event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout())
+                    finishSymbolDrag(result, event.pointerCount > 1)
+                } else {
+                    val key = symbolKey(event, index)
+                    val result = drag.secondaryUp(id, rawX(event, index), rawY(event, index), key?.spec?.code)
+                    symbolTarget = null
+                    val keep = when (result) {
+                        SymbolDrag.SecondaryResult.None -> true
+                        SymbolDrag.SecondaryResult.TogglePage -> events.onSymbolDragPage()
+                        is SymbolDrag.SecondaryResult.Commit -> events.onSymbolDragCommit(result.code)
+                    }
+                    if (!keep && symbolDrag === drag) finishSymbolDrag(SymbolDrag.Result.Cancel, true)
+                }
             }
         }
         invalidate()
@@ -1016,6 +1087,13 @@ class GestureKeyboardView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (symbolDrag != null) resetTouches()
+            swallowSymbolContacts = false
+        } else if (swallowSymbolContacts) {
+            // The next fresh DOWN, not a residual pointer-up, begins a new gesture.
+            return true
+        }
         if (handleSymbolDrag(event)) return true
         if (trackpad.handle(event)) return true
         when (event.actionMasked) {
@@ -1051,8 +1129,10 @@ class GestureKeyboardView(
     }
 
     fun resetTouches() {
+        val abandonedSymbolDrag = symbolDrag != null
         symbolDrag = null
         symbolTarget = null
+        if (abandonedSymbolDrag) swallowSymbolContacts = true
         trackpad.end()
         active.values.forEach { it.hold?.let { r -> removeCallbacks(r) } }
         active.clear()
@@ -1060,6 +1140,7 @@ class GestureKeyboardView(
         finishedTrails.clear()
         trailIndex = 0
         session.reset()
+        if (abandonedSymbolDrag) events.onSymbolDragEnd(null, false)
     }
 
     override fun onDetachedFromWindow() {
