@@ -7,6 +7,7 @@ import com.ratskey.v2.ui.layoutLabel
 import com.ratskey.v2.ui.symbolSectionLabel
 
 import android.content.Intent
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
 import android.app.LocaleManager
@@ -51,6 +52,7 @@ import com.ratskey.v2.ui.NativeUiTokens
 import com.ratskey.v2.ui.PopupChipMetrics
 import com.ratskey.v2.ui.SetupActivity
 import com.ratskey.v2.ui.SymbolPicker
+import com.ratskey.v2.ui.EmoteDraftEditor
 import com.ratskey.v2.ui.ThemeSurface
 import com.ratskey.v2.ui.TouchBatch
 
@@ -88,6 +90,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
     private var popup: PopupWindow? = null
     private var picker: SymbolPicker? = null
     private var filteredPicker: SymbolPicker? = null
+    private var emoteDraftEditor: EmoteDraftEditor? = null
     private var expandedDraft: SearchQueryConnection.Snapshot? = null
     private val prefs by lazy { getSharedPreferences("keyboard_preferences", MODE_PRIVATE) }
     private val themes by lazy { ThemeStore(this) }
@@ -272,12 +275,13 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
             if (bottom != oldBottom) {
                 activeSession?.setGeometry(keyboard.recognitionGeometry)
                 picker?.let { panel ->
-                    if (keyboard.visibility == View.VISIBLE && keyboard.height > 0) {
+                    if (keyboard.visibility == View.VISIBLE && keyboard.height > 0 && emoteDraftEditor == null) {
                         pickerHeight = keyboard.height + displayBar.height
                         if (panel.layoutParams.height != pickerHeight)
                             panel.layoutParams = LinearLayout.LayoutParams(-1, pickerHeight)
                     }
                 }
+                resizeEmoteDraftEditor()
             }
         }
         if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -1255,6 +1259,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
                     }
                 } else expandedDraft
                 expandedDraft = null
+                if (mode.creatingEmote) showEmoteDraftEditor(mode, restored?.text.orEmpty())
                 beginSearch(restored)
                 renderLayout()
                 renderStrip()
@@ -1335,6 +1340,88 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
         if (::root.isInitialized) root.removeView(panel)
     }
 
+    private fun showEmoteDraftEditor(mode: UiMode.Searching, initialText: String) {
+        val epoch = ui.state.editorEpoch
+        val editor = EmoteDraftEditor(uiContext, keyboard.theme,
+            if (mode.editingEmote != null) R.string.picker_emote_edit_title
+            else R.string.picker_emote_add_title, initialText)
+        emoteDraftEditor = editor
+        displayBar.visibility = View.GONE
+        root.addView(editor, 0, LinearLayout.LayoutParams(-1, draftEditorHeight()).apply {
+            setMargins(dp(6), dp(6), dp(6), dp(4))
+        })
+        fun ownsDraft() = emoteDraftEditor === editor && ui.state.editorEpoch == epoch &&
+            ui.state.mode == mode
+        fun active() = ownsDraft() && editorPolicy.symbolHistoryAllowed
+        editor.onChanged = { if (active()) queryConnection?.notifyExternalChange() }
+        editor.onPaste = {
+            if (!active() || keyboard.hasActiveInteraction) false
+            else {
+                queryConnection?.flushChanges()
+                val pasted = querySession?.paste() == true
+                if (!pasted) android.widget.Toast.makeText(this,
+                    uiText(R.string.picker_emote_paste_failed), android.widget.Toast.LENGTH_SHORT).show()
+                pasted
+            }
+        }
+        editor.onCancel = { if (ownsDraft()) requestUi(UiEvent.Back) }
+        editor.onSave = {
+            if (active() && !keyboard.hasActiveInteraction) {
+                val text = queryConnection?.text
+                if (text != null && emoteDraftIssue(mode, text) == null) {
+                    val original = mode.editingEmote
+                    val saved = if (original == null) emotes.save(text) else emotes.replace(original, text)
+                    if (saved) {
+                        if (original != null && original != text) recents.remove("emotes", original)
+                        if (searchUsed) searchPipeline.clear()
+                        requestUi(UiEvent.Back)
+                        picker?.showCreatedEmote(text)
+                    } else {
+                        android.widget.Toast.makeText(this, uiText(R.string.picker_emote_change_failed),
+                            android.widget.Toast.LENGTH_SHORT).show()
+                        renderStrip()
+                    }
+                }
+            }
+        }
+        editor.focusEditor()
+    }
+
+    private fun draftEditorHeight(): Int {
+        val keyboardHeight = keyboard.height.takeIf { it > 0 }
+            ?: (pickerHeight - dp(NativeUiTokens.imeToolbarHeightDp)).coerceAtLeast(0)
+        val available = resources.displayMetrics.heightPixels - keyboardHeight - dp(56)
+        return available.coerceIn(dp(100), dp(280))
+    }
+
+    private fun resizeEmoteDraftEditor() {
+        val editor = emoteDraftEditor ?: return
+        val height = draftEditorHeight()
+        if (editor.layoutParams.height != height) {
+            editor.layoutParams = editor.layoutParams.apply { this.height = height }
+        }
+    }
+
+    private fun emoteDraftIssue(mode: UiMode.Searching, text: String): EmoteCatalog.SaveIssue? {
+        val original = mode.editingEmote
+        return if (original == null) emotes.issue(text) else emotes.editIssue(original, text)
+    }
+
+    private fun renderEmoteDraft(mode: UiMode.Searching, text: String) {
+        val issue = emoteDraftIssue(mode, text)
+        val allowed = editorPolicy.symbolHistoryAllowed
+        val message = when {
+            !allowed -> uiText(R.string.ime_emote_unavailable)
+            issue == EmoteCatalog.SaveIssue.BLANK -> null // The native field already supplies a hint.
+            issue == EmoteCatalog.SaveIssue.DUPLICATE -> uiText(R.string.ime_emote_duplicate)
+            issue == EmoteCatalog.SaveIssue.TOO_LONG -> uiText(R.string.ime_emote_too_long)
+            issue == EmoteCatalog.SaveIssue.MISSING -> uiText(R.string.picker_emote_missing)
+            issue == EmoteCatalog.SaveIssue.INVALID_TEXT -> uiText(R.string.picker_emote_invalid_text)
+            else -> null
+        }
+        emoteDraftEditor?.setValidation(message, allowed && issue == null)
+    }
+
     private fun beginSearch(initial: SearchQueryConnection.Snapshot? = null) {
         if (querySession != null) return
         languageAtSearch = language
@@ -1349,6 +1436,8 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
             querySession?.updateSelection(old.selectionStart, old.selectionEnd,
                 new.selectionStart, new.selectionEnd, new.composingStart, new.composingEnd)
         }
+        val draft = emoteDraftEditor
+        val epoch = ui.state.editorEpoch
         lateinit var connection: SearchQueryConnection
         connection = SearchQueryConnection(this,
             onChanged = { old, new ->
@@ -1356,13 +1445,27 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
                 if (old.text != new.text) searchQueryChanged(new.text) else renderStrip()
             }, onRawKeySelectionChanged = ::acknowledge,
             initial = initial,
+            externalBuffer = draft?.editable,
+            pasteText = if (draft == null) null else {
+                {
+                    if (emoteDraftEditor !== draft || queryConnection !== connection ||
+                        ui.state.editorEpoch != epoch || !editorPolicy.symbolHistoryAllowed ||
+                        (ui.state.mode as? UiMode.Searching)?.creatingEmote != true) null
+                    else runCatching {
+                        // Only an explicit Paste action reads the clipboard. No history,
+                        // URI coercion, monitoring, or host-editor forwarding.
+                        val clip = getSystemService(ClipboardManager::class.java)?.primaryClip
+                        if (clip != null && clip.itemCount > 0) clip.getItemAt(0).text else null
+                    }.getOrNull()
+                }
+            },
             onSubmit = {
                 // Finish the current batch before changing the input destination.
                 keyboard.post {
                     if (queryConnection === connection && searching) {
                         val mode = ui.state.mode as? UiMode.Searching
-                        if (mode?.creatingEmote == true) querySession?.insertSymbol("\n")
-                        else if (connection.text.isNotBlank()) requestUi(UiEvent.ExpandSearch)
+                        if (mode?.creatingEmote == false && connection.text.isNotBlank())
+                            requestUi(UiEvent.ExpandSearch)
                     }
                 }
             })
@@ -1382,11 +1485,14 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
             }
         }).apply {
             updateTypingPreferences(TypingPreferences(normal = FormattingOptions(
-                spaceAfterSwipe = true, spaceAfterPunctuation = false,
+                spaceAfterSwipe = draft == null, spaceAfterPunctuation = false,
                 capitalize = false, correctTypedWords = false, doubleSpacePeriod = false)))
             begin(EditorInfo().apply {
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_SEARCH
+                if (draft != null) inputType = inputType or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
+                    (if (draft == null) EditorInfo.IME_ACTION_SEARCH
+                    else EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION)
                 initialSelStart = initial?.selectionStart ?: 0
                 initialSelEnd = initial?.selectionEnd ?: 0
             }, language)
@@ -1401,9 +1507,16 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
         if (searchUsed) searchPipeline.clear()
         querySession?.end()
         querySession = null
+        val draft = emoteDraftEditor
+        emoteDraftEditor = null
+        draft?.detachCallbacks()
         queryConnection?.close()
         queryConnection = null
-        if (::displayBar.isInitialized) displayBar.clearRetainedItems()
+        if (draft != null && ::root.isInitialized) root.removeView(draft)
+        if (::displayBar.isInitialized) {
+            displayBar.clearRetainedItems()
+            displayBar.visibility = View.VISIBLE
+        }
         queryCandidates = emptyList()
         searchGroups = emptyList()
         resultQuery = null
@@ -1448,59 +1561,16 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
         val epoch = ui.state.editorEpoch
         val revision = ui.state.searchRevision
         val snapshot = connection.snapshot()
+        val draftMode = (ui.state.mode as? UiMode.Searching)?.takeIf { it.creatingEmote }
+        if (draftMode != null) {
+            renderEmoteDraft(draftMode, snapshot.text)
+            return
+        }
         val cursor = snapshot.selectionEnd.coerceIn(0, snapshot.text.length)
         val first = minOf(snapshot.selectionStart, snapshot.selectionEnd).coerceIn(0, snapshot.text.length)
         val last = maxOf(snapshot.selectionStart, snapshot.selectionEnd).coerceIn(0, snapshot.text.length)
         val queryLabel = if (first == last) snapshot.text.substring(0, cursor) + "│" + snapshot.text.substring(cursor)
             else snapshot.text.substring(0, first) + "⟦" + snapshot.text.substring(first, last) + "⟧" + snapshot.text.substring(last)
-        val draftMode = (ui.state.mode as? UiMode.Searching)?.takeIf { it.creatingEmote }
-        if (draftMode != null) {
-            val original = draftMode.editingEmote
-            val issue = if (original != null) emotes.editIssue(original, snapshot.text) else emotes.issue(snapshot.text)
-            val allowed = editorPolicy.symbolHistoryAllowed
-            val hint = when {
-                !allowed -> uiText(R.string.ime_emote_unavailable)
-                issue == EmoteCatalog.SaveIssue.BLANK -> uiText(R.string.ime_emote_draft_hint)
-                issue == EmoteCatalog.SaveIssue.DUPLICATE -> uiText(R.string.ime_emote_duplicate)
-                issue == EmoteCatalog.SaveIssue.TOO_LONG -> uiText(R.string.ime_emote_too_long)
-                issue == EmoteCatalog.SaveIssue.MISSING -> uiText(R.string.picker_emote_missing)
-                issue == EmoteCatalog.SaveIssue.INVALID_TEXT -> uiText(R.string.picker_emote_invalid_text)
-                else -> null
-            }
-            val label = when {
-                snapshot.text.isBlank() && hint != null -> hint
-                hint != null -> "$queryLabel · $hint"
-                else -> queryLabel
-            }
-            val items = listOf(
-                KeyboardDisplayBar.Item("‹", { requestUi(UiEvent.Back) }, description = uiText(R.string.action_cancel)),
-                KeyboardDisplayBar.Item(label, {}, false, description = uiText(R.string.ime_emote_draft_description, label)),
-                KeyboardDisplayBar.Item(uiText(R.string.action_save), {
-                    if (editorPolicy.symbolHistoryAllowed && ui.state.editorEpoch == epoch &&
-                        ui.state.mode == draftMode &&
-                        ui.state.searchRevision == revision && queryConnection === connection &&
-                        connection.text == snapshot.text && !keyboard.hasActiveInteraction) {
-                        val saved = if (original == null) emotes.save(snapshot.text)
-                            else emotes.replace(original, snapshot.text)
-                        if (saved) {
-                            if (original != null && original != snapshot.text)
-                                recents.remove("emotes", original)
-                            // Return to Custom and reveal the saved entry; never insert it here.
-                            if (searchUsed) searchPipeline.clear()
-                            requestUi(UiEvent.Back)
-                            picker?.showCreatedEmote(snapshot.text)
-                        } else {
-                            android.widget.Toast.makeText(this, uiText(R.string.picker_emote_change_failed),
-                                android.widget.Toast.LENGTH_SHORT).show()
-                            renderStrip()
-                        }
-                    }
-                }, enabled = allowed && issue == null, description = uiText(R.string.ime_save_emote)),
-            )
-            displayBar.appearance(keyboard.theme, keyboard.typography)
-            displayBar.render(KeyboardDisplayBar.Mode.EMOTE_DRAFT, items)
-            return
-        }
         val items = buildList {
             add(KeyboardDisplayBar.Item("‹", { requestUi(UiEvent.Back) }, description = uiText(R.string.ime_back_to_symbols)))
             add(KeyboardDisplayBar.Item(queryLabel, {}, false, description = uiText(R.string.ime_symbol_query_description, queryLabel)))

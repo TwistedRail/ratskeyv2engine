@@ -45,7 +45,6 @@ internal class KeyboardDisplayBar(context: Context) :
         CANDIDATES,
         STATUS,
         SEARCH,
-        EMOTE_DRAFT,
     }
 
     private val pool = mutableListOf<Cell>()
@@ -76,18 +75,12 @@ internal class KeyboardDisplayBar(context: Context) :
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
     }
-    private val emoteDraft = LinearLayout(context).apply {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        visibility = View.GONE
-    }
     private val content =
         LinearLayout(context).apply {
             orientation = HORIZONTAL
             addView(tools, LayoutParams(0, -1, 1f))
             addView(searchPrefix, LayoutParams(-2, -1))
             addView(scroll, LayoutParams(0, -1, 1f))
-            addView(emoteDraft, LayoutParams(0, -1, 1f))
         }
     private var theme: KeyboardTheme? = null
     private var tokens: NativeUiTokens? = null
@@ -159,20 +152,17 @@ internal class KeyboardDisplayBar(context: Context) :
             tools.removeAllViews()
             suggestions.removeAllViews()
             searchPrefix.removeAllViews()
-            emoteDraft.removeAllViews()
             mode = nextMode
         }
         tools.visibility = if (mode == Mode.TOOLS) View.VISIBLE else View.GONE
         searchPrefix.visibility = if (mode == Mode.SEARCH) View.VISIBLE else View.GONE
-        scroll.visibility = if (mode == Mode.TOOLS || mode == Mode.EMOTE_DRAFT) View.GONE else View.VISIBLE
-        emoteDraft.visibility = if (mode == Mode.EMOTE_DRAFT) View.VISIBLE else View.GONE
+        scroll.visibility = if (mode == Mode.TOOLS) View.GONE else View.VISIBLE
         val firstCandidate = items.indexOfFirst { !it.saveWord }
         for ((index, item) in items.withIndex()) {
             val pinned = mode == Mode.SEARCH && index < 2
             val parent = when {
                 pinned -> searchPrefix
                 mode == Mode.TOOLS -> tools
-                mode == Mode.EMOTE_DRAFT -> emoteDraft
                 else -> suggestions
             }
             val cell =
@@ -190,11 +180,9 @@ internal class KeyboardDisplayBar(context: Context) :
                 pinned && index == 0 -> dp(42)
                 pinned -> dp(96)
                 mode == Mode.TOOLS -> 0
-                mode == Mode.EMOTE_DRAFT && index == 0 -> dp(48)
-                mode == Mode.EMOTE_DRAFT && index == 1 -> 0
                 else -> -2
             }
-            val weight = if (mode == Mode.TOOLS || mode == Mode.EMOTE_DRAFT && index == 1) 1f else 0f
+            val weight = if (mode == Mode.TOOLS) 1f else 0f
             if (params.width != width || params.height != -1 || params.weight != weight) {
                 params.width = width
                 params.height = -1
@@ -203,7 +191,7 @@ internal class KeyboardDisplayBar(context: Context) :
             }
             val primary = mode == Mode.CANDIDATES && index == firstCandidate
             val saveWord = mode == Mode.CANDIDATES && item.saveWord
-            cell.ellipsize = if ((mode == Mode.SEARCH || mode == Mode.EMOTE_DRAFT) && index == 1) TextUtils.TruncateAt.START else TextUtils.TruncateAt.END
+            cell.ellipsize = if (mode == Mode.SEARCH && index == 1) TextUtils.TruncateAt.START else TextUtils.TruncateAt.END
             cell.text = item.label
             cell.contentDescription = item.description ?: item.label
             if (android.os.Build.VERSION.SDK_INT >= 28) cell.isAccessibilityHeading = item.sectionHeading
@@ -212,19 +200,17 @@ internal class KeyboardDisplayBar(context: Context) :
                     mode == Mode.CANDIDATES -> typography.candidateSp.toFloat()
                     mode == Mode.SEARCH && item.symbolResult -> 24f
                     mode == Mode.SEARCH && item.sectionHeading -> 11f
-                    (mode == Mode.SEARCH || mode == Mode.EMOTE_DRAFT) && index == 0 -> 24f
+                    mode == Mode.SEARCH && index == 0 -> 24f
                     else -> typography.toolbarSp.toFloat()
                 }
-            val draftAction = mode == Mode.EMOTE_DRAFT && index == 2
-            val bold = primary || saveWord || item.sectionHeading || draftAction
+            val bold = primary || saveWord || item.sectionHeading
             cell.typeface = if (fonts.containsArabic(item.label)) {
                 if (bold) arabicEmphasisFont else arabicFont
             } else if (bold) emphasisFont else normalFont
             cell.setTextColor(when {
                 primary || saveWord -> readableAccent(palette)
                 item.sectionHeading -> tokens?.highlightText ?: palette.text
-                !item.enabled && (mode == Mode.SEARCH || mode == Mode.EMOTE_DRAFT) -> tokens?.mutedText ?: palette.text
-                draftAction -> readableAccent(palette)
+                !item.enabled && mode == Mode.SEARCH -> tokens?.mutedText ?: palette.text
                 else -> palette.text
             })
             val glow = palette.appearance.textGlow
@@ -243,7 +229,6 @@ internal class KeyboardDisplayBar(context: Context) :
             cell.minWidth = when {
                 mode == Mode.CANDIDATES -> dp(56)
                 mode == Mode.SEARCH && !pinned && item.symbolResult -> dp(42)
-                mode == Mode.EMOTE_DRAFT && index != 1 -> dp(48)
                 else -> 0
             }
             cell.isEnabled = item.enabled

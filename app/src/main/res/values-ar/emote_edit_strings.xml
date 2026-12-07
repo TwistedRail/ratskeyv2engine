@@ -8,4 +8,9 @@
     <string name="picker_emote_change_failed">"تعذّر حفظ هذا التغيير"</string>
     <string name="picker_emote_missing">"لم يعد هذا الرمز النصي محفوظًا"</string>
     <string name="picker_emote_invalid_text">"أحرف غير مدعومة"</string>
+    <string name="picker_emote_add_title">"إضافة رمز نصي مخصص"</string>
+    <string name="picker_emote_edit_title">"تعديل الرمز النصي المخصص"</string>
+    <string name="picker_emote_multiline_hint">"الصق أو اكتب الرمز النصي هنا. يتم الحفاظ على المسافات وفواصل الأسطر."</string>
+    <string name="picker_emote_multiline_field">"نص الرمز متعدد الأسطر"</string>
+    <string name="picker_emote_paste_failed">"لا يوجد نص عادي للصقه أو ستتجاوز المسودة 512 حرفًا."</string>
 </resources>

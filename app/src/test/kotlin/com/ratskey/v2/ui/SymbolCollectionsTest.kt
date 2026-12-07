@@ -56,6 +56,16 @@ class SymbolCollectionsTest {
     }
 
     @Test
+    fun multilineEmoteKeepsIndentationBlankLinesTabsAndTrailingSpaces() {
+        val art = "  /\\_/\\  \n ( o.o ) \n\n\t > ^ <  \n"
+        assertNull(EmoteCatalog.issue(art, emptySet()))
+        assertEquals(art, EmoteCatalog.entries("", setOf(art), customOnly = true).single().text)
+        assertEquals(EmoteCatalog.SaveIssue.DUPLICATE, EmoteCatalog.issue(art, setOf(art)))
+        assertNull(EmoteCatalog.issue(art.trim(), setOf(art)))
+        EmoteCatalog.validateBackup(listOf(art))
+    }
+
+    @Test
     fun customPageRevealsNewEntryWithoutChangingDefaultOrdering() {
         val newEmote = "zz(ツ)zz"
         val custom = (1..200).map { "custom%03d".format(it) }.toSet() + newEmote

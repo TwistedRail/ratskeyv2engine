@@ -8,4 +8,9 @@
     <string name="picker_emote_change_failed">"Could not save this emote change"</string>
     <string name="picker_emote_missing">"This emote is no longer saved"</string>
     <string name="picker_emote_invalid_text">"Unsupported characters"</string>
+    <string name="picker_emote_add_title">"Add custom emote"</string>
+    <string name="picker_emote_edit_title">"Edit custom emote"</string>
+    <string name="picker_emote_multiline_hint">"Paste or type your emote here. Spaces and line breaks are preserved."</string>
+    <string name="picker_emote_multiline_field">"Multiline emote text"</string>
+    <string name="picker_emote_paste_failed">"No plain text to paste, or the draft would exceed 512 characters."</string>
 </resources>

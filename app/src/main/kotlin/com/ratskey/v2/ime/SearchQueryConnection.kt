@@ -1,6 +1,7 @@
 package com.ratskey.v2.ime
 
 import android.content.Context
+import com.ratskey.v2.data.EmoteCatalog
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -14,7 +15,8 @@ import android.view.inputmethod.ExtractedTextRequest
 
 /**
  * Detached, ephemeral input connection for a separate TypingSession. No method forwards text,
- * key events, context-menu actions or cursor updates to the host/editor/clipboard.
+ * key events, context-menu actions or cursor updates to the host/editor. Only the
+ * explicit emote editor may supply a local, user-triggered plain-text paste source.
  *
  * All methods run on the IME thread. Change notifications are coalesced until the session finishes
  * updating its optimistic selection (or manually flushed after a batch).
@@ -27,6 +29,8 @@ internal class SearchQueryConnection(
     private val onRawKeySelectionChanged: (Snapshot, Snapshot) -> Unit = { _, _ -> },
     initial: Snapshot? = null,
     private val onSubmit: () -> Unit = {},
+    externalBuffer: Editable? = null,
+    private val pasteText: (() -> CharSequence?)? = null,
 
 ) : BaseInputConnection(View(context), true), AutoCloseable {
     data class Snapshot(
@@ -37,7 +41,8 @@ internal class SearchQueryConnection(
         val composingEnd: Int,
     )
 
-    private val buffer = SpannableStringBuilder(initial?.text.orEmpty()).apply {
+    private val multilineDraft = externalBuffer != null
+    private val buffer = (externalBuffer ?: SpannableStringBuilder(initial?.text.orEmpty())).apply {
         Selection.setSelection(this, initial?.selectionStart?.coerceIn(0, length) ?: 0,
             initial?.selectionEnd?.coerceIn(0, length) ?: 0)
     }
@@ -112,7 +117,12 @@ internal class SearchQueryConnection(
                 } else TrackpadBuffer(before.text, 0, first).move(if (left) -1 else 1, 0)
                 Selection.setSelection(buffer, destination)
             }
-            KeyEvent.KEYCODE_ENTER -> { onSubmit(); return true } // Local expansion only.
+            KeyEvent.KEYCODE_ENTER -> {
+                if (!multilineDraft) { onSubmit(); return true }
+                removeComposingSpans(buffer)
+                buffer.replace(first, last, "\n")
+                Selection.setSelection(buffer, first + 1)
+            }
             else -> return false
         }
         val after = snapshot()
@@ -123,10 +133,31 @@ internal class SearchQueryConnection(
 
     override fun performEditorAction(actionCode: Int): Boolean {
         if (closed) return false
+        if (multilineDraft) return sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
         onSubmit()
         return true
     }
-    override fun performContextMenuAction(id: Int): Boolean = false
+    override fun performContextMenuAction(id: Int): Boolean {
+        if (closed || id != android.R.id.paste || pasteText == null) return false
+        val before = snapshot()
+        val first = minOf(before.selectionStart, before.selectionEnd)
+        val last = maxOf(before.selectionStart, before.selectionEnd)
+        if (first !in 0..buffer.length || last !in first..buffer.length) return false
+        val value = pasteText.invoke() ?: return false
+        if (closed || snapshot() != before || value.isEmpty() ||
+            value.length > EmoteCatalog.MAX_TEXT_LENGTH - (buffer.length - (last - first))) return false
+        // The callback is invoked only for a user-initiated paste. Copy out plain text,
+        // not StyledText spans or content URIs; never trim or normalize the contents.
+        val literal = value.toString()
+        removeComposingSpans(buffer)
+        buffer.replace(first, last, literal)
+        Selection.setSelection(buffer, first + literal.length)
+        scheduleChange()
+        return true
+    }
+
+    /** Native selection/text changes in the shared emote editor use the same acknowledgements. */
+    fun notifyExternalChange() = scheduleChange()
     override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean = false
     override fun requestCursorUpdates(cursorUpdateMode: Int, cursorUpdateFilter: Int): Boolean = false
 

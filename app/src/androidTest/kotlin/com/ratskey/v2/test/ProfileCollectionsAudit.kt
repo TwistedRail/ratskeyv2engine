@@ -35,6 +35,8 @@ internal object ProfileCollectionsAudit {
             val sourceEmotes = EmoteCatalog(source)
             check(sourceEmotes.save("  (ツ)  "))
             check(sourceEmotes.save(" 🦊 "))
+            val multiline = "  /\\_/\\  \n ( o.o ) \n\n\t > ^ <  \n"
+            check(sourceEmotes.save(multiline))
             val targetEmotes = EmoteCatalog(target)
             check(targetEmotes.save("local emote"))
             check(targetEmotes.save("  (ツ)  "))
@@ -111,7 +113,7 @@ internal object ProfileCollectionsAudit {
             check(targetThemes.active() == edited.copy(name = imported))
             check(targetThemes.original(imported) == baseline.copy(name = imported))
             check(store.themeNames() == listOf(edited.name, imported))
-            check(targetEmotes.customSnapshot() == setOf("local emote", "  (ツ)  ", " 🦊 "))
+            check(targetEmotes.customSnapshot() == setOf("local emote", "  (ツ)  ", " 🦊 ", multiline))
             check(target.pref("personal_dictionary").getStringSet("en", emptySet()) ==
                 setOf("test", "Localword", "Backupword"))
             val settings = target.pref("keyboard_preferences")
@@ -128,7 +130,7 @@ internal object ProfileCollectionsAudit {
             check(!targetEmotes.remove("(◕‿◕)"))
             check(targetEmotes.remove("🦊  "))
             check(!targetEmotes.remove("🦊  "))
-            check(targetEmotes.customSnapshot() == setOf("local emote", "  (ツ)  "))
+            check(targetEmotes.customSnapshot() == setOf("local emote", "  (ツ)  ", multiline))
             return "PASS isolated profile collections: strict prevalidation, selective themes, protected collision/baseline, idempotent merge, typed settings, exact emote edit/remove"
         } finally {
             for (fixture in listOf(source, target)) for (name in listOf(

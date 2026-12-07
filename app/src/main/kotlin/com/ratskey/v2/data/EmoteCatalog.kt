@@ -91,6 +91,7 @@ class EmoteCatalog(context: Context) {
 
     companion object {
         private val lock = Any()
+        internal const val MAX_TEXT_LENGTH = 512
         private const val CUSTOM_DESCRIPTION = "Custom text emote"
 
         // Original combinations of ordinary characters; preserve the five existing favorites.
@@ -129,7 +130,7 @@ class EmoteCatalog(context: Context) {
 
         internal fun issue(text: String, custom: Set<String>): SaveIssue? = when {
             text.isBlank() -> SaveIssue.BLANK
-            text.length > 512 -> SaveIssue.TOO_LONG
+            text.length > MAX_TEXT_LENGTH -> SaveIssue.TOO_LONG
             !ProfileArchiveValidation.isPersistableText(text) -> SaveIssue.INVALID_TEXT
             text in custom || defaults.any { it.text == text } -> SaveIssue.DUPLICATE
             else -> null
@@ -143,7 +144,7 @@ class EmoteCatalog(context: Context) {
 
         internal fun validateBackup(custom: List<String>) {
             require(custom.toSet().size == custom.size && custom.all {
-                it.isNotBlank() && it.length <= 512 && ProfileArchiveValidation.isPersistableText(it)
+                it.isNotBlank() && it.length <= MAX_TEXT_LENGTH && ProfileArchiveValidation.isPersistableText(it)
             }) { "Invalid custom emote" }
         }
 

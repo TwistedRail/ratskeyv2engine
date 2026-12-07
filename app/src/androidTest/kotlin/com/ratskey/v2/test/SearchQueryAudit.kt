@@ -9,6 +9,10 @@ import android.view.inputmethod.InputConnectionWrapper
 import android.os.Build
 import com.ratskey.engine.WordCandidate
 import com.ratskey.v2.data.DictionaryRepository
+import com.ratskey.v2.data.KeyboardTheme
+import com.ratskey.v2.R
+import com.ratskey.v2.ui.EmoteDraftEditor
+import android.text.Selection
 import com.ratskey.v2.ime.FormattingOptions
 import com.ratskey.v2.ime.RecognitionCache
 import com.ratskey.v2.ime.TypingPreferences
@@ -47,8 +51,44 @@ internal object SearchQueryAudit {
         val count = changes.size
         query.flushChanges()
         check(changes.size == count)
+        verifyEmoteDraft(context)
         verifySessionIsolation(context)
         verifyRecovery(context)
+    }
+
+    /** Real multiline EditText and detached connection share one editable, not the host. */
+    private fun verifyEmoteDraft(context: Context) {
+        val art = "  /\\_/\\  \n ( o.o ) \n\n\t > ^ <  \n"
+        val editor = EmoteDraftEditor(context, KeyboardTheme.carbon(), R.string.picker_emote_add_title, "")
+        var clipboardReads = 0
+        var clip = art
+        val query = SearchQueryConnection(context, externalBuffer = editor.editable,
+            pasteText = { clipboardReads++; clip })
+        editor.onChanged = query::notifyExternalChange
+        try {
+            check(clipboardReads == 0)
+            check(query.performContextMenuAction(android.R.id.paste))
+            check(clipboardReads == 1 && query.text == art && editor.editable.toString() == art)
+            check(query.setSelection(2, 5))
+            clip = "  🐈\n"
+            check(query.performContextMenuAction(android.R.id.paste))
+            val expected = art.substring(0, 2) + clip + art.substring(5)
+            check(query.text == expected)
+            // Native selection must be the exact selection used by the IME.
+            Selection.setSelection(editor.editable, expected.length)
+            query.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            check(query.text == expected + "\n")
+            clip = "x".repeat(513)
+            check(!query.performContextMenuAction(android.R.id.paste))
+            check(query.text == expected + "\n")
+            query.flushChanges()
+        } finally {
+            editor.detachCallbacks()
+            query.close()
+        }
+        check(editor.editable.isEmpty())
+        check(!query.performContextMenuAction(android.R.id.paste))
+        check(clipboardReads == 3)
     }
 
     /** Rejection is not authorization to resend a word or to write through a new owner. */
