@@ -48,19 +48,36 @@ class ShiftStateTest {
         shift.tap(2400)
         assertEquals(ShiftMode.OFF, shift.mode)
     }
-    @Test fun automaticShiftStartsCapitalButDoesNotRequestAllCapsAtRelease() {
+    @Test fun oneShotShiftStartsCapitalButOnlyCapsLockRequestsAllCapsAtRelease() {
         val shift = ShiftState()
         shift.autoCapitalize(true)
         assertTrue(shift.capital)
-        assertFalse(gestureEndCapital(shift.capital, shift.automaticCapital))
+        assertFalse(gestureEndCapital(shift.mode))
         shift.consume()
         shift.tap(1000)
-        assertTrue(gestureEndCapital(shift.capital, shift.automaticCapital))
+        assertTrue(shift.capital)
+        assertFalse(gestureEndCapital(shift.mode))
         shift.tap(1200)
         assertEquals(ShiftMode.LOCKED, shift.mode)
-        assertTrue(gestureEndCapital(shift.capital, shift.automaticCapital))
+        assertTrue(gestureEndCapital(shift.mode))
         shift.tap(1600)
-        assertFalse(gestureEndCapital(shift.capital, shift.automaticCapital))
+        assertFalse(gestureEndCapital(shift.mode))
     }
 
+    @Test fun punctuationDeletionReconcilesOnlyAutomaticShift() {
+        val shift = ShiftState()
+        shift.autoCapitalize(true)
+        shift.reconcileAutomatic(false)
+        assertEquals(ShiftMode.OFF, shift.mode)
+        shift.reconcileAutomatic(true)
+        assertTrue(shift.automaticCapital)
+        shift.consume()
+        shift.tap(1000)
+        shift.reconcileAutomatic(false)
+        assertEquals(ShiftMode.ONCE, shift.mode)
+        assertFalse(shift.automaticCapital)
+        shift.tap(1200)
+        shift.reconcileAutomatic(false)
+        assertEquals(ShiftMode.LOCKED, shift.mode)
+    }
 }

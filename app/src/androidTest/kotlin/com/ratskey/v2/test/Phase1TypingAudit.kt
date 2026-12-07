@@ -40,9 +40,10 @@ internal object Phase1TypingAudit {
         while (cache.ready(language) == null && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(20)
         val engine = checkNotNull(cache.ready(language)) { "English dictionary not ready" }
         var visible = emptyList<WordCandidate>()
+        var automaticCapital = false
         val observer = object : TypingSession.Observer {
             override fun candidates(words: List<WordCandidate>, typedWord: DictionaryWordOffer?) { visible = words }
-            override fun autoCapitalize(enabled: Boolean) = Unit
+            override fun autoCapitalize(enabled: Boolean) { automaticCapital = enabled }
         }
         // A host session is required for word recall; do not access the real preference store.
         val ranking = object : AdaptiveWordPreferences {
@@ -156,9 +157,11 @@ internal object Phase1TypingAudit {
                         if (index % 16 == 15) heapMax = maxOf(heapMax, liveHeap())
                     }
                     check(editor!!.text == "$sampleWord ".repeat(samplesPerSession))
-                    // Earliest history has aged out; the newest occurrence is still recalled.
+                    // 128 short entries are now comfortably under the byte budget.
                     select(1)
-                    check(visible.isEmpty()) { "Word history did not evict old entries during the soak" }
+                    check(visible.any { it.word == sampleWord } && visible.any { it.word != sampleWord }) {
+                        "Old history was unexpectedly discarded below the byte budget"
+                    }
                     select((samplesPerSession - 1) * (sampleWord.length + 1) + 1)
                     check(visible.any { it.word == sampleWord } && visible.any { it.word != sampleWord }) {
                         "Newest word lost its candidates during the soak"
@@ -319,6 +322,65 @@ internal object Phase1TypingAudit {
             choose(swipeAlternative)
             check(editor!!.text == "$swipeAlternative tail")
             report.appendLine("PASS RK-021 previous swipe candidate recall still preserves neighboring text")
+
+            // Backspace through a following word and its delimiter, without losing
+            // the earlier verified occurrence. Deleting into the word invalidates it.
+            reset()
+            swipe(ambiguousSwipe)
+            space()
+            check(session.insertSymbol("tail"))
+            flush()
+            repeat(5) { backspace() }
+            expect(swipeWord)
+            check(visible.any { it.word == swipeWord } && visible.any { it.word != swipeWord }) {
+                "Backspace to a word boundary did not recall its alternatives"
+            }
+            backspace()
+            expect(swipeWord.dropLast(1))
+            check(visible.isEmpty()) { "Edited word retained stale alternatives" }
+            report.appendLine("PASS RK-021 Backspace preserves other occurrences and recalls at a word boundary")
+
+            reset()
+            swipe(ambiguousSwipe)
+            space()
+            // A supplementary cluster is deleted as a unit, then the delimiter.
+            check(session.insertSymbol("😀"))
+            flush()
+            backspace()
+            expect("$swipeWord ")
+            backspace()
+            expect(swipeWord)
+            check(visible.any { it.word != swipeWord })
+            report.appendLine("PASS RK-021 grapheme deletion preserves verified recall")
+
+            reset(inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+                options = EditorInfo.IME_ACTION_NONE)
+            swipe(ambiguousSwipe)
+            val enter = layout.keys.first { it.spec.code == 10 }
+            session.batch(TouchBatch(listOf(KeyTap(enter, false, null)), emptyList(), false))
+            flush()
+            expect("$swipeWord\n")
+            check(session.insertSymbol("tail"))
+            flush()
+            select(1)
+            check(visible.any { it.word == swipeWord } && visible.any { it.word != swipeWord }) {
+                "Multiline Enter erased history"
+            }
+            report.appendLine("PASS RK-021 multiline Enter preserves history")
+
+            reset("hello", formatting = plain.copy(capitalize = true))
+            session.punctuation('?')
+            flush()
+            expect("hello?")
+            check(automaticCapital)
+            space()
+            backspace()
+            expect("hello?")
+            check(automaticCapital) { "Deleting a space after punctuation removed automatic Shift" }
+            backspace()
+            expect("hello")
+            check(!automaticCapital) { "Deleting sentence punctuation left automatic Shift active" }
+            report.appendLine("PASS RK-022 deleting sentence punctuation reconciles automatic Shift")
 
             // A user can move the caret directly into a verified active swipe before typing
             // another delimiter. Recall must not depend on adaptive-learning acceptance.

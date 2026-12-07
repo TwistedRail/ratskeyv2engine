@@ -50,7 +50,7 @@ class SwipeEvaluationLedgerTest {
     }
 
     @Test fun heavilyEditedHistoryEvictsAndClearsDeterministically() {
-        val ledger = SwipeEvaluationLedger()
+        val ledger = SwipeEvaluationLedger(limit = 64)
         repeat(1000) { index -> ledger.add(index * 4, "car", words, 0L) }
         assertNull(ledger.at(935 * 4 + 1))
         assertNotNull(ledger.at(936 * 4 + 1))
@@ -87,4 +87,42 @@ class SwipeEvaluationLedgerTest {
         assertNotNull(ledger.at(5))
     }
 
+    @Test fun defaultBudgetKeepsFarMoreThan64WordsAndEvictsByAgeNotDocumentOffset() {
+        val ledger = SwipeEvaluationLedger()
+        val first = ledger.add(4000, "car", words, 1L)!!
+        repeat(1000) { i -> ledger.add(i * 4, "car", words, 1L) }
+        assertEquals(first, ledger.at(4002))
+        assertNotNull(ledger.at(1))
+        assertEquals(0L, ledger.evicted)
+        var index = 1001
+        while (ledger.evicted == 0L) {
+            assertTrue(index < 10_000)
+            ledger.add(index++ * 4, "car", words, 1L)
+        }
+        assertNull(ledger.at(4002)) // oldest was inserted in the middle of the document
+        assertNotNull(ledger.at(1))
+        assertTrue(ledger.estimatedBytes <= SwipeEvaluationLedger.DEFAULT_BYTE_BUDGET)
+        assertNotNull(ledger.at((index - 1) * 4 + 1))
+    }
+
+    @Test fun byteAccountingSurvivesOffsetShiftsOverlapsReplacementAndClear() {
+        val cost = SwipeEvaluationLedger().add(0, "car", words, 0L)!!.estimatedBytes
+        val ledger = SwipeEvaluationLedger(byteBudget = cost * 2 + 8)
+        val old = ledger.add(8, "car", words, 0L)!!
+        val second = ledger.add(0, "car", words, 0L)!!
+        assertEquals(cost * 2, ledger.estimatedBytes)
+        ledger.edit(3, 3, 1)
+        assertEquals(cost * 2, ledger.estimatedBytes)
+        val newest = ledger.add(4, "car", words, 0L)!!
+        assertEquals(1L, ledger.evicted)
+        assertNull(ledger.at(old.start + 2))
+        assertEquals(second, ledger.at(1))
+        val replaced = ledger.replace(newest, "cats")!!
+        assertEquals(cost * 2 + 2, ledger.estimatedBytes)
+        ledger.edit(replaced.start, replaced.end, 0)
+        assertEquals(cost, ledger.estimatedBytes)
+        ledger.clear()
+        assertEquals(0, ledger.estimatedBytes)
+        assertTrue(ledger.isEmpty)
+    }
 }

@@ -845,6 +845,11 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
         if (::keyboard.isInitialized) keyboard.refreshShiftIndicator()
     }
 
+    override fun reconcileAutomaticCapitalization(enabled: Boolean) {
+        hostShift.reconcileAutomatic(enabled && !editorPolicy.literal && !editorPolicy.password)
+        if (::keyboard.isInitialized) keyboard.refreshShiftIndicator()
+    }
+
     override fun candidates(words: List<WordCandidate>, typedWord: DictionaryWordOffer?) {
         val revision = if (::session.isInitialized) session.candidateRevision else 0L
         if (candidateState == words && typedToSave == typedWord && displayedCandidateRevision == revision) return
@@ -1315,6 +1320,10 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
             }
             override fun autoCapitalize(enabled: Boolean) {
                 queryShift.autoCapitalize(enabled)
+                keyboard.refreshShiftIndicator()
+            }
+            override fun reconcileAutomaticCapitalization(enabled: Boolean) {
+                queryShift.reconcileAutomatic(enabled)
                 keyboard.refreshShiftIndicator()
             }
         }).apply {

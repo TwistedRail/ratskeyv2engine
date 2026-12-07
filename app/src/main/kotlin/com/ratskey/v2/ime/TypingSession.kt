@@ -37,6 +37,9 @@ class TypingSession(
 
         fun autoCapitalize(enabled: Boolean)
 
+        // Context after deletion, not an explicit Shift command.
+        fun reconcileAutomaticCapitalization(enabled: Boolean) = autoCapitalize(enabled)
+
         fun dictionarySaveResult(result: DictionarySaveResult) {}
 
         fun editorActionPerformed(action: Int) {}
@@ -50,6 +53,7 @@ class TypingSession(
     private var evaluationCandidates = emptyList<WordCandidate>()
     private var evaluationRevision = 0L
     private var recallOnCursorAck = false
+    private var deleteAckTarget: Int? = null
     var candidateRevision = 0L
         private set
     private fun publishCandidates(words: List<WordCandidate>, offer: DictionaryWordOffer?) {
@@ -432,6 +436,7 @@ class TypingSession(
         completedCorrection = completedCorrection?.copy(undoOriginal = null)
         evaluationCandidates = emptyList()
         recallOnCursorAck = false
+        deleteAckTarget = null
         if (recalled != null) clearCandidates()
     }
 
@@ -441,6 +446,7 @@ class TypingSession(
         adaptive.cancel()
         evaluationCandidates = emptyList()
         recallOnCursorAck = false
+        deleteAckTarget = null
         composing = ""
         autoCaseChanges.clear()
         swipeAutomaticOriginal = null
@@ -894,7 +900,10 @@ class TypingSession(
 
     private fun recordRecall(start: Int, word: String, choices: List<WordCandidate>, revision: Long, swipe: Boolean) {
         if (!recallEligible || revision != adaptive.revision) return
+        val beforeEviction = ledger.evicted
         val record = ledger.add(start, word, choices, revision, swipe)
+        if (diagnosticEligible && ledger.evicted != beforeEviction)
+            Diagnostics.record(DiagnosticMetric.RECALL_HISTORY_EVICTED, ledger.evicted - beforeEviction)
         typingDiagnostic(if (record != null) DiagnosticMetric.RECALL_RECORD_ADDED else DiagnosticMetric.RECALL_RECORD_NOT_ADDED)
     }
 
@@ -977,6 +986,7 @@ class TypingSession(
         if (!owns(owner)) return false
         recentInsertion = null
         recallOnCursorAck = false
+        deleteAckTarget = null
         if (recalled != null) clearCandidates()
         if (!owns(owner)) return false
         if (swipeComplete && !finishWord(keepSpace = true, acceptSwipe = true, owner = owner)) return false
@@ -991,6 +1001,7 @@ class TypingSession(
     private fun finishWord(keepSpace: Boolean = false, acceptSwipe: Boolean = false, owner: EditOwner? = null): Boolean {
         if (!owns(owner)) return false
         recallOnCursorAck = false
+        deleteAckTarget = null
         val editor = activeConnection()
         val word = composing
         val lang = language?.code.orEmpty()
@@ -1541,14 +1552,16 @@ class TypingSession(
     }
 
     private fun delete() {
-        if (!hasEditor()) return
+        val owner = EditOwner(activeConnection() ?: return, identity ?: return)
         recentInsertion = null
         if (undoAutomaticCorrection()) return
         adaptive.cancel()
         recallOnCursorAck = false
+        deleteAckTarget = null
         evaluationCandidates = emptyList()
         if (recalled != null) clearCandidates()
-        reconcileComposition(replaceCompleted = true)
+        reconcileComposition(replaceCompleted = true, owner = owner)
+        if (!owns(owner)) return
         val editor = writableConnection() ?: return
         pendingSpace = null
         if (!policy.literal && composing.isNotEmpty()) {
@@ -1558,7 +1571,7 @@ class TypingSession(
             compositionWasEdited = true
             autoCaseChanges.removeAll { it.offset + it.length > end }
             swipeAutomaticOriginal = null
-            if (!composeText(composing)) return
+            if (!composeText(composing, owner) || !owns(owner)) return
             if (removedLetter && traces.isNotEmpty()) traces.removeAt(traces.lastIndex)
             swipeComplete = false
             if (manualComposition) manualCandidatesChanged() else clearCandidates()
@@ -1567,13 +1580,88 @@ class TypingSession(
                 compositionWasEdited = false
                 compositionAccepted = false
                 explicitAlternate = false
-                if (activeConnection() === editor && !remoteAccepted(editor::finishComposingText))
-                    uncertainComposition()
-                else selection.finishComposition()
+                val finished = activeConnection() === editor && remoteAccepted(editor::finishComposingText)
+                if (!owns(owner)) return
+                if (!finished) uncertainComposition()
+                else {
+                    selection.finishComposition()
+                    reconcileCapitalAfterDeletion(editor, owner)
+                }
             }
         } else {
-            sendKey(KeyEvent.KEYCODE_DEL)
+            // A raw DEL has an unknown edit range and used to discard the entire
+            // normal-field history. Prefer a bounded, verified deletion instead.
+            if (!deleteCommittedGrapheme(editor, owner) && owns(owner)) sendKey(KeyEvent.KEYCODE_DEL)
         }
+    }
+
+    /** Normal host fields only. Preserve native key fallback for unavailable offsets
+     * and exotic/clipped clusters; never send a second deletion after a write attempt. */
+    private fun deleteCommittedGrapheme(editor: InputConnection, owner: EditOwner): Boolean {
+        if (!recallEligible || !owns(owner)) return false
+        val start = selection.cursorStart
+        val end = selection.cursorEnd
+        if (!verifiedSelection(editor, start, end) || !owns(owner)) return false
+        val cursor = minOf(start, end)
+        clearCandidates()
+        if (!owns(owner)) return true
+        if (start != end) {
+            // Selected-text Backspace is a single replacement, not a suffix delete.
+            if (!commitText("", owner)) return true
+        } else {
+            if (cursor == 0) {
+                reconcileCapitalAfterDeletion(editor, owner)
+                return true
+            }
+            val before = runCatching { editor.getTextBeforeCursor(128, 0)?.toString() }.getOrNull()
+                ?: return false
+            if (!owns(owner) || before.isEmpty() || before.length > cursor) return false
+            // Ordinary ASCII deletion avoids allocating a grapheme index at every
+            // repeat. Unicode (including CRLF) follows the existing trackpad rules.
+            val simple = before.last() in ' '..'~' &&
+                (before.length == 1 && cursor == 1 || before.length >= 2 && before[before.lastIndex - 1] in ' '..'~')
+            val boundary = if (simple) before.lastIndex else TrackpadBuffer(before, 0, before.length).move(-1, 0)
+            // Never infer a grapheme start from an incomplete snapshot.
+            if (boundary == 0 && before.length < cursor) return false
+            val removed = before.substring(boundary)
+            if (removed.isEmpty() || !verifiedSpan(editor, cursor - removed.length, removed, cursor, false) ||
+                !owns(owner) || writableConnection() !== editor) return false
+            val accepted = remoteAccepted { editor.deleteSurroundingText(removed.length, 0) }
+            if (!owns(owner)) return true
+            if (!accepted) {
+                // A rejected/throwing write is not proof that no edit occurred.
+                clearLedger(DiagnosticMetric.RECALL_HISTORY_CLEARED_UNVERIFIED_EDIT)
+                selection.acceptUnknownUpdate()
+                return true
+            }
+            ledger.edit(cursor - removed.length, cursor, 0)
+            selection.deleteBefore(removed.length)
+        }
+        if (!owns(owner)) return true
+        typingDiagnostic(DiagnosticMetric.RECALL_VERIFIED_BACKSPACE)
+        val target = selection.cursorEnd
+        if (verifiedCursor(editor, target) && owns(owner)) {
+            restoreEvaluation(target)
+            if (owns(owner)) reconcileCapitalAfterDeletion(editor, owner)
+        } else if (owns(owner)) {
+            // A remote editor may acknowledge asynchronously. Recall only after
+            // receiving the verified endpoint; never guess from an old offset.
+            recallOnCursorAck = true
+            deleteAckTarget = target
+        }
+        return true
+    }
+
+    private fun reconcileCapitalAfterDeletion(editor: InputConnection, owner: EditOwner) {
+        if (!formatting.capitalize || language?.capitalization != true || !owns(owner)) return
+        val cursor = selection.cursorEnd
+        if (!selection.canResume(cursor, cursor) || !verifiedCursor(editor, cursor) || !owns(owner)) return
+        val before = runCatching { editor.getTextBeforeCursor(128, 0)?.toString() }.getOrNull() ?: return
+        if (!owns(owner) || before.length > cursor || before.isEmpty() && cursor != 0) return
+        val previous = before.trimEnd { it == ' ' || it == '\t' }
+        if (previous.isEmpty() && before.length < cursor) return // context clipped; no inference
+        val shouldCapitalize = previous.isEmpty() || previous.last() in ".!?؟\n\r"
+        observer.reconcileAutomaticCapitalization(shouldCapitalize)
     }
 
     /** Consume a single automatic change only if the same verified text/selection
@@ -1710,12 +1798,21 @@ class TypingSession(
                 return
             }
         }
-        sendKey(KeyEvent.KEYCODE_ENTER)
+        val newlineRequested = action == EditorInfo.IME_ACTION_NONE || action == EditorInfo.IME_ACTION_UNSPECIFIED ||
+            editorOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0
+        if (newlineRequested && recallEligible && identity?.inputType?.and(android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE) ==
+            android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE) {
+            // A normal multiline text editor with no action requests a newline,
+            // which has a known insertion range. Preserve history across paragraphs.
+            if (commitText("\n") && formatting.capitalize && language?.capitalization == true)
+                observer.autoCapitalize(true)
+        } else sendKey(KeyEvent.KEYCODE_ENTER)
     }
 
     private fun verifiedEditRange(editor: InputConnection?, owner: EditOwner? = null): Pair<Int, Int>? {
         if (!owns(owner)) return null
         recallOnCursorAck = false
+        deleteAckTarget = null
         if (ledger.isEmpty) return null
         val verified = editor != null && verifiedSelection(editor, selection.cursorStart, selection.cursorEnd)
         if (!owns(owner)) return null
@@ -1788,14 +1885,26 @@ class TypingSession(
     ) {
         if (!hasEditor()) return
         val external = selection.update(oldStart, oldEnd, start, end)
-        if (start < 0 || start != end) recallOnCursorAck = false
-        if (recallOnCursorAck && !trackpad.active && start >= 0 && start == end &&
-            activeConnection()?.let { verifiedCursor(it, end) } == true
-        ) {
+        if (start < 0 || start != end) {
             recallOnCursorAck = false
-            if (!selection.canResume(start, end)) selection.reset(start, end)
-            restoreEvaluation(end)
-            return
+            deleteAckTarget = null
+        }
+        if (recallOnCursorAck && !trackpad.active && start >= 0 && start == end) {
+            val owner = EditOwner(activeConnection() ?: return, identity ?: return)
+            val verified = verifiedCursor(owner.connection, end)
+            if (!owns(owner)) return
+            if (verified) {
+                val deletedTo = deleteAckTarget
+                recallOnCursorAck = false
+                deleteAckTarget = null
+                if (!selection.canResume(start, end)) selection.reset(start, end)
+                if (deletedTo != null && deletedTo != end) {
+                    // The host did not confirm our predicted edit endpoint.
+                    clearLedger(DiagnosticMetric.RECALL_HISTORY_CLEARED_UNVERIFIED_EDIT)
+                } else restoreEvaluation(end)
+                if (deletedTo != null && owns(owner)) reconcileCapitalAfterDeletion(owner.connection, owner)
+                return
+            }
         }
         if (!external) {
             // A valid cursor acknowledgement may report a missing composing span after restart.

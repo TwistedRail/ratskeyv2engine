@@ -40,6 +40,12 @@ internal class ShiftState {
         }
     }
 
+    /** Context edits update automatic Shift without canceling an explicit user request. */
+    fun reconcileAutomatic(enabled: Boolean) {
+        if (mode == ShiftMode.LOCKED || mode == ShiftMode.ONCE && !automatic) return
+        autoCapitalize(enabled)
+    }
+
     fun consume() {
         if (mode == ShiftMode.ONCE) reset()
     }
@@ -51,5 +57,5 @@ internal class ShiftState {
     }
 }
 
-/** Automatic one-shot Shift requests the initial capital only, not the engine's all-caps signal. */
-internal fun gestureEndCapital(capital: Boolean, automatic: Boolean): Boolean = capital && !automatic
+/** Both automatic and explicit one-shot Shift capitalize the initial letter only. */
+internal fun gestureEndCapital(mode: ShiftMode): Boolean = mode == ShiftMode.LOCKED

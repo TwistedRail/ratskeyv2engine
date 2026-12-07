@@ -916,7 +916,7 @@ class GestureKeyboardView(
                         recognition,
                         events.capital(),
                         shown.keys.first().geometry.height * 2f,
-                        capitalEnd = gestureEndCapital(events.capital(), events.automaticCapital()),
+                        capitalEnd = gestureEndCapital(events.shiftMode()),
                     )
                 else null
             if (split != null && shown != null) {
@@ -973,7 +973,7 @@ class GestureKeyboardView(
         }
         val trace =
             if (pointer.tracked && !pointer.consumed)
-                session.end(id, x, y, event.eventTime, gestureEndCapital(events.capital(), events.automaticCapital()))
+                session.end(id, x, y, event.eventTime, gestureEndCapital(events.shiftMode()))
             else null
         if (!pointer.consumed && trace != null && trace.keys.size > 1 &&
             pointer.trailSettings.style != TrailStyle.OFF && !events.sensitiveField()) {
