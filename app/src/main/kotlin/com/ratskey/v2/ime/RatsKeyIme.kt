@@ -480,6 +480,7 @@ class RatsKeyIme : InputMethodService(), GestureKeyboardView.Events, TypingSessi
                         }
                     }
                 button.isSoundEffectsEnabled = false
+                 button.background = null
                 row.addView(button, LinearLayout.LayoutParams(cellWidth, cell))
             }
             grid.addView(row)
