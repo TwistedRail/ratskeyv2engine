@@ -59,6 +59,9 @@ the app targets API 35.
 - Literal password and PIN mode, no suggestions or learning for password fields,
   no network permission, respect for editors requesting no personalized learning.
 - Offline emoji search, Unicode search by name/code point/Alt code/LaTeX, and text emotes.
+- Custom multiline emotes up to 4,096 UTF-16 code units: paste or type exact text, preview
+  the original artwork with two-axis scrolling, and long-press to copy, edit, delete, or use a
+  built-in emote as a template.
 - Separate Kotlin theme profiles with presets, custom colors and vertical/horizontal gradients.
 
 ## Profile backup and sharing
