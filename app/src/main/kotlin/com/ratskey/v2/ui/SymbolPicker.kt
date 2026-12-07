@@ -1,5 +1,7 @@
 package com.ratskey.v2.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
@@ -19,6 +21,7 @@ import android.widget.ImageView
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.PopupWindow
 import com.ratskey.v2.R
 import com.ratskey.v2.data.EmoteCatalog
 import com.ratskey.v2.data.EmojiCategory
@@ -45,6 +48,10 @@ class SymbolPicker(
     private val searchQuery: String? = null,
     private val allowHistory: () -> Boolean = { false },
     private val createEmote: (() -> Unit)? = null,
+    private val editEmote: ((String) -> Unit)? = null,
+    private val templateEmote: ((String) -> Unit)? = null,
+    private val allowEmoteCopy: () -> Boolean = { false },
+    private val onEmoteLibraryChanged: () -> Unit = {},
 ) : LinearLayout(context), AutoCloseable {
     private class TabState(val mode: String) {
         var filter = if (mode == "unicode") "block:Mathematical Operators" else "all"
@@ -76,6 +83,7 @@ class SymbolPicker(
     private var closed = false
     private var selectingTab = false
     private var filterGeneration = 0L
+    private var managementPopup: PopupWindow? = null
 
     private val tabButtons = mutableMapOf<String, TextView>()
     private val filters = LinearLayout(context).apply {
@@ -112,10 +120,12 @@ class SymbolPicker(
         setOnItemClickListener { _, _, position, _ ->
             val selectedMode = currentMode
             entries.getOrNull(position)?.let { entry ->
-                if (!closed && insert(entry.text) && allowHistory()) recents.record(selectedMode, entry)
+                if (!closed && selectedMode == "emotes" && emotes.isStaleCustomEntry(entry)) {
+                    refreshCollections()
+                } else if (!closed && insert(entry.text) && allowHistory()) recents.record(selectedMode, entry)
             }
         }
-        setOnItemLongClickListener { _, _, position, _ -> details(position) }
+        setOnItemLongClickListener { _, anchor, position, _ -> longPress(anchor, position) }
     }
 
     // Incremental additions retain stable IDs, including across per-tab transitions.
@@ -200,7 +210,10 @@ class SymbolPicker(
         }
         grid.adapter = adapter
         grid.setOnScrollListener(object : AbsListView.OnScrollListener {
-            override fun onScrollStateChanged(view: AbsListView, scrollState: Int) = Unit
+            override fun onScrollStateChanged(view: AbsListView, scrollState: Int) {
+                if (scrollState != AbsListView.OnScrollListener.SCROLL_STATE_IDLE)
+                    dismissManagementPopup()
+            }
             override fun onScroll(view: AbsListView, first: Int, visible: Int, total: Int) {
                 if (selectingTab || closed) return
                 if (visible > 0 && total > 0 && first + visible + 36 >= total) fetchMore(state)
@@ -326,6 +339,7 @@ class SymbolPicker(
 
     private fun switchMode(mode: String) {
         if (closed || mode == currentMode || mode !in states) return
+        dismissManagementPopup()
         selectingTab = true
         rememberScroll(state)
         state.filterScroll = (filters.parent as? HorizontalScrollView)?.scrollX ?: 0
@@ -345,6 +359,7 @@ class SymbolPicker(
 
     private fun setFilter(value: String) {
         if (state.filter == value) return
+        dismissManagementPopup()
         state.filter = value
         state.firstCustom = null
         rebuildFilters()
@@ -454,6 +469,7 @@ class SymbolPicker(
     /** Refresh collection views after returning from search; unchanged catalog browsing stays put. */
     fun refreshCollections() {
         if (closed) return
+        dismissManagementPopup()
         refreshAddControl()
         val custom = emotes.customSnapshot()
         val customChanged = custom != knownCustomEmotes
@@ -475,8 +491,8 @@ class SymbolPicker(
         worker.execute {
             val result = runCatching {
                 when (filter) {
-                    "recent" -> recents.recent(tab.mode).drop(request.offset).take(request.count)
-                    "frequent" -> recents.frequent(tab.mode).drop(request.offset).take(request.count)
+                    "recent" -> availableHistory(tab.mode, recents.recent(tab.mode)).drop(request.offset).take(request.count)
+                    "frequent" -> availableHistory(tab.mode, recents.frequent(tab.mode)).drop(request.offset).take(request.count)
                     else -> when (tab.mode) {
                         "emoji" -> catalog.emojiPage(searchQuery.orEmpty(), filter.substringAfter("group:", "").toIntOrNull(),
                             request.offset, request.count)
@@ -518,6 +534,124 @@ class SymbolPicker(
         }
     }
 
+    private fun availableHistory(mode: String, history: List<SymbolEntry>): List<SymbolEntry> =
+        if (mode == "emotes") history.filterNot(emotes::isStaleCustomEntry) else history
+
+    internal fun dismissManagementPopup(): Boolean {
+        val popup = managementPopup ?: return false
+        managementPopup = null
+        popup.dismiss()
+        return true
+    }
+
+    private fun longPress(anchor: View, position: Int): Boolean {
+        val entry = entries.getOrNull(position) ?: return false
+        val tab = state
+        if (currentMode != "emotes") return details(position)
+        if (emotes.isStaleCustomEntry(entry)) {
+            refreshCollections()
+            return true
+        }
+        details(position) // Keep the existing description in the footer.
+        // Recheck at every action. The anchor/row may have been invalidated by a
+        // filter change, a restarted private editor, or a concurrent profile import.
+        fun valid() = !closed && isShown && state === tab && anchor.isAttachedToWindow &&
+            entries.getOrNull(position) == entry && !emotes.isStaleCustomEntry(entry)
+        fun mutableCustom() = valid() && allowHistory() && emotes.isCustomEntry(entry)
+        val custom = emotes.isCustomEntry(entry)
+        val actions = buildList<Pair<String, () -> Unit>> {
+            if (allowEmoteCopy()) add(context.getString(R.string.action_copy) to {
+                if (valid() && allowEmoteCopy()) {
+                    val success = runCatching {
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            ?: return@runCatching false
+                        // Explicit user action, exact catalog text only. Never read the clipboard.
+                        clipboard.setPrimaryClip(ClipData.newPlainText(
+                            context.getString(R.string.symbol_emotes), entry.text))
+                        true
+                    }.getOrDefault(false)
+                    setStatus(tab, context.getString(if (success) R.string.picker_emote_copied
+                        else R.string.picker_emote_copy_failed))
+                }
+            })
+            if (allowHistory()) {
+                if (custom && editEmote != null) {
+                    add(context.getString(R.string.action_edit) to {
+                        if (mutableCustom()) editEmote.invoke(entry.text)
+                    })
+                    add(context.getString(R.string.action_delete) to {
+                        if (mutableCustom()) showManagementPopup(anchor,
+                            context.getString(R.string.picker_emote_delete_prompt), listOf(
+                                context.getString(R.string.picker_emote_delete_confirm) to {
+                                    if (mutableCustom()) {
+                                        if (emotes.remove(entry.text)) {
+                                            recents.remove("emotes", entry.text)
+                                            if (tab.firstCustom == entry.text) tab.firstCustom = null
+                                            onEmoteLibraryChanged()
+                                            refreshCollections()
+                                        } else setStatus(tab, context.getString(R.string.picker_emote_change_failed))
+                                    }
+                                },
+                                context.getString(R.string.action_cancel) to {},
+                            ))
+                    })
+                } else if (!custom && templateEmote != null) {
+                    add(context.getString(R.string.picker_emote_use_template) to {
+                        if (valid() && allowHistory() && !emotes.isCustomEntry(entry))
+                            templateEmote.invoke(entry.text)
+                    })
+                }
+            }
+        }
+        if (actions.isNotEmpty()) showManagementPopup(anchor, null, actions)
+        return true
+    }
+
+    /** Nonfocusable like the IME's existing menu, so opening it never swaps editors. */
+    private fun showManagementPopup(anchor: View, title: String?, actions: List<Pair<String, () -> Unit>>) {
+        dismissManagementPopup()
+        if (closed || !isShown || !anchor.isAttachedToWindow) return
+        val column = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        if (title != null) column.addView(TextView(context).apply {
+            text = title
+            textSize = 14f
+            setTextColor(tokens.primaryText)
+            setPadding(dp(8), dp(8), dp(8), dp(4))
+        }, LayoutParams(-1, -2))
+        val window = PopupWindow(column, dp(216).coerceAtMost(width.coerceAtLeast(dp(120))), -2, false).apply {
+            setBackgroundDrawable(ThemeSurface(tokens.background, tokens.backgroundFill,
+                dp(NativeUiTokens.pickerChipCornerDp).toFloat(), tokens.highlightText, dp(1).toFloat()))
+            isOutsideTouchable = true
+            inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            elevation = dp(4).toFloat()
+        }
+        actions.forEach { (label, action) ->
+            column.addView(button(label) {
+                dismissManagementPopup()
+                action()
+            }.apply {
+                isSingleLine = false
+                maxLines = 3
+            }, LayoutParams(-1, -2))
+        }
+        managementPopup = window
+        window.setOnDismissListener { if (managementPopup === window) managementPopup = null }
+        // An editor can be detached by the system while a long-press is being handled.
+        try {
+            window.showAsDropDown(anchor)
+        } catch (_: android.view.WindowManager.BadTokenException) {
+            dismissManagementPopup()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        dismissManagementPopup()
+        super.onDetachedFromWindow()
+    }
+
     private fun setStatus(tab: TabState, value: String) {
         tab.status = value
         if (state === tab) terminalStatus.text = value
@@ -556,6 +690,7 @@ class SymbolPicker(
 
     override fun close() {
         if (closed) return
+        dismissManagementPopup()
         closed = true
         states.values.forEach { it.results.reset() }
         worker.execute { catalog.close() }

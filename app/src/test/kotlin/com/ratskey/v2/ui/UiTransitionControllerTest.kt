@@ -190,4 +190,48 @@ class UiTransitionControllerTest {
         assertEquals(UiMode.Typing, controller.state.mode)
     }
 
+    @Test
+    fun customEditCarriesExactOriginalOnlyDuringDetachedDraft() {
+        val c = UiTransitionController()
+        c.beginEditor(true)
+        c.request(UiEvent.OpenBrowser(SymbolSection.EMOJI))
+        val original = "  (^_^)  "
+        assertEquals(TransitionResult.REJECTED, c.request(UiEvent.EditEmote(original)))
+        c.request(UiEvent.ChangeSection(SymbolSection.EMOTES))
+        val epoch = c.state.editorEpoch
+        assertEquals(TransitionResult.DEFERRED, c.request(UiEvent.EditEmote(original), gesturesActive = true))
+        assertEquals(InputDestination.HOST_EDITOR, c.state.destination)
+        assertEquals(TransitionResult.APPLIED, c.gesturesSettled())
+        assertEquals(UiMode.Searching(SymbolSection.EMOTES, creatingEmote = true, editingEmote = original),
+            c.state.mode)
+        assertEquals(InputDestination.QUERY, c.state.destination)
+        assertFalse(c.canInsertSymbol(epoch))
+        assertEquals(TransitionResult.REJECTED, c.request(UiEvent.ExpandSearch))
+        c.request(UiEvent.Back)
+        assertEquals(UiMode.Browsing(SymbolSection.EMOTES), c.state.mode)
+        c.request(UiEvent.EditEmote(original), gesturesActive = true)
+        c.beginEditor(false)
+        assertEquals(TransitionResult.UNCHANGED, c.gesturesSettled())
+        assertEquals(UiMode.Typing, c.state.mode)
+    }
+
+    @Test
+    fun builtInTemplateIsNewDraftNotEditAndMayOpenFromFilteredEmotes() {
+        val c = UiTransitionController()
+        c.beginEditor(true)
+        c.request(UiEvent.OpenBrowser(SymbolSection.UNICODE))
+        c.request(UiEvent.OpenSearch)
+        val oldToken = c.searchChanged()!!
+        c.request(UiEvent.ExpandSearch)
+        c.request(UiEvent.ChangeSection(SymbolSection.EMOTES))
+        val template = "(◕‿◕)"
+        assertEquals(TransitionResult.APPLIED, c.request(UiEvent.UseEmoteTemplate(template)))
+        assertEquals(UiMode.Searching(SymbolSection.EMOTES, creatingEmote = true, templateEmote = template),
+            c.state.mode)
+        assertFalse(c.canInsertSymbol())
+        assertFalse(c.acceptsSearch(oldToken))
+        c.request(UiEvent.Close)
+        assertEquals(UiMode.Typing, c.state.mode)
+    }
+
 }

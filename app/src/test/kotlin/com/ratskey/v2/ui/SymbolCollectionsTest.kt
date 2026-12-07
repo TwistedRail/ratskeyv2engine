@@ -66,4 +66,30 @@ class SymbolCollectionsTest {
         assertEquals(newEmote, EmoteCatalog.entries(newEmote, custom).single().text)
     }
 
+    @Test
+    fun removeUsageOnlyForExactEmoteAndPreservesOtherCountsAndOrder() {
+        val original = SymbolEntry("  (^_^)  ", "Custom text emote")
+        val nearby = SymbolEntry("(^_^)", "Custom text emote")
+        val other = SymbolEntry("🦊", "Fox")
+        var history = SymbolUsageHistory.record(emptyList(), original)
+        history = SymbolUsageHistory.record(history, nearby)
+        history = SymbolUsageHistory.record(history, nearby)
+        history = SymbolUsageHistory.record(history, other)
+        val remaining = SymbolUsageHistory.remove(history, original.text)
+        assertEquals(listOf(other, nearby), remaining.map { it.entry })
+        assertEquals(listOf(1, 2), remaining.map { it.count })
+        assertEquals(remaining, SymbolUsageHistory.remove(remaining, original.text))
+    }
+
+    @Test
+    fun editsAllowUnchangedExistingButNotDuplicateOrMissingOriginal() {
+        val original = "  (ツ)  "
+        val custom = setOf(original, "🦊")
+        assertNull(EmoteCatalog.editIssue(original, original, custom))
+        assertNull(EmoteCatalog.editIssue(original, "  🐱  ", custom))
+        assertEquals(EmoteCatalog.SaveIssue.DUPLICATE, EmoteCatalog.editIssue(original, "🦊", custom))
+        assertEquals(EmoteCatalog.SaveIssue.DUPLICATE, EmoteCatalog.editIssue(original, "(◕‿◕)", custom))
+        assertEquals(EmoteCatalog.SaveIssue.MISSING, EmoteCatalog.editIssue("(◕‿◕)", "new", custom))
+    }
+
 }

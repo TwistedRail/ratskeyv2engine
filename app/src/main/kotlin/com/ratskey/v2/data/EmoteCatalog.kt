@@ -1,14 +1,16 @@
 package com.ratskey.v2.data
 
 import android.content.Context
+import com.ratskey.v2.data.profile.ProfileArchiveCodec
 import java.util.Locale
 
 /** Shared local emote collection for browsing and search. Custom items remain in the legacy store. */
 class EmoteCatalog(context: Context) {
     private val preferences = context.getSharedPreferences("emotes", Context.MODE_PRIVATE)
 
-    internal fun customSnapshot(): Set<String> =
+    internal fun customSnapshot(): Set<String> = synchronized(lock) {
         preferences.getStringSet("custom", emptySet()).orEmpty().toSet()
+    }
 
     fun page(
         query: String, offset: Int = 0, count: Int = 144, customOnly: Boolean = false,
@@ -21,7 +23,7 @@ class EmoteCatalog(context: Context) {
         issue(text, preferences.getStringSet("custom", emptySet()).orEmpty())
     }
 
-    internal enum class SaveIssue { BLANK, TOO_LONG, DUPLICATE }
+    internal enum class SaveIssue { BLANK, TOO_LONG, DUPLICATE, MISSING, INVALID_TEXT }
 
     /** Save only from an explicitly labeled user action; never from ordinary query typing. */
     fun save(text: String): Boolean {
@@ -34,8 +36,62 @@ class EmoteCatalog(context: Context) {
         }
     }
 
+    internal fun isCustomEntry(entry: SymbolEntry): Boolean = synchronized(lock) {
+        entry.description == CUSTOM_DESCRIPTION &&
+            entry.text in preferences.getStringSet("custom", emptySet()).orEmpty()
+    }
+
+    internal fun isStaleCustomEntry(entry: SymbolEntry): Boolean = synchronized(lock) {
+        entry.description == CUSTOM_DESCRIPTION &&
+            entry.text !in preferences.getStringSet("custom", emptySet()).orEmpty()
+    }
+
+    internal fun editIssue(original: String, text: String): SaveIssue? = synchronized(lock) {
+        val current = preferences.getStringSet("custom", emptySet()).orEmpty()
+        editIssue(original, text, current)
+    }
+
+    /** Existing custom entries only; never edit a built-in or replace a different custom entry. */
+    internal fun replace(original: String, text: String): Boolean = synchronized(lock) {
+        val current = preferences.getStringSet("custom", emptySet()).orEmpty().toSet()
+        if (editIssue(original, text, current) != null) return@synchronized false
+        if (original == text) return@synchronized true
+        // Mirror save(): immediate atomic in-process update, asynchronous disk
+        // persistence. These explicit actions run on the IME input/view thread.
+        preferences.edit().putStringSet("custom", (current - original) + text).apply()
+        true
+    }
+
+    internal fun remove(text: String): Boolean = synchronized(lock) {
+        val current = preferences.getStringSet("custom", emptySet()).orEmpty().toSet()
+        if (text !in current) return@synchronized false
+        preferences.edit().putStringSet("custom", current - text).apply()
+        true
+    }
+
+    /** Preserve exact custom text including legacy saved copies of built-in emotes. */
+    internal fun mergeBackup(custom: List<String>): Boolean {
+        validateBackup(custom)
+        return synchronized(lock) {
+            val current = preferences.getStringSet("custom", emptySet()).orEmpty().toSet()
+            val next = current + custom
+            next == current || commitCustom(current, next)
+        }
+    }
+
+    private fun commitCustom(previous: Set<String>, next: Set<String>): Boolean {
+        val existed = preferences.contains("custom")
+        if (preferences.edit().putStringSet("custom", next).commit()) return true
+        val rollback = preferences.edit()
+        if (existed) rollback.putStringSet("custom", previous)
+        else rollback.remove("custom")
+        rollback.commit()
+        return false
+    }
+
     companion object {
         private val lock = Any()
+        private const val CUSTOM_DESCRIPTION = "Custom text emote"
 
         // Original combinations of ordinary characters; preserve the five existing favorites.
         private val defaults = listOf(
@@ -74,8 +130,21 @@ class EmoteCatalog(context: Context) {
         internal fun issue(text: String, custom: Set<String>): SaveIssue? = when {
             text.isBlank() -> SaveIssue.BLANK
             text.length > 512 -> SaveIssue.TOO_LONG
+            !ProfileArchiveCodec.isPersistableText(text) -> SaveIssue.INVALID_TEXT
             text in custom || defaults.any { it.text == text } -> SaveIssue.DUPLICATE
             else -> null
+        }
+
+        internal fun editIssue(original: String, text: String, custom: Set<String>): SaveIssue? = when {
+            original !in custom -> SaveIssue.MISSING
+            original == text -> null
+            else -> issue(text, custom - original)
+        }
+
+        internal fun validateBackup(custom: List<String>) {
+            require(custom.toSet().size == custom.size && custom.all {
+                it.isNotBlank() && it.length <= 512 && ProfileArchiveCodec.isPersistableText(it)
+            }) { "Invalid custom emote" }
         }
 
         internal fun entries(
@@ -85,7 +154,7 @@ class EmoteCatalog(context: Context) {
             val sorted = custom.sorted()
             val customEntries = (if (firstCustom != null && firstCustom in custom)
                 listOf(firstCustom) + sorted.filterNot { it == firstCustom } else sorted)
-                .map { SymbolEntry(it, "Custom text emote") }
+                .map { SymbolEntry(it, CUSTOM_DESCRIPTION) }
             return ((if (customOnly) emptyList() else defaults) + customEntries)
                 .distinctBy { it.text }
                 .filter { item ->

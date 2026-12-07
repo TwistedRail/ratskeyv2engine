@@ -2,6 +2,10 @@ package com.ratskey.v2.data
 
 import android.content.Context
 import android.graphics.Color
+import com.ratskey.v2.data.profile.ProfileArchiveCodec
+import com.ratskey.v2.data.profile.ProfileCollectionRules
+import com.ratskey.v2.data.profile.ProfileTheme
+import java.util.TreeSet
 import org.json.JSONObject
 
 data class KeyboardTheme(
@@ -425,6 +429,213 @@ class ThemeStore(context: Context) {
         val editor = prefs.edit().remove("profile:$name").remove("original:$name")
         if (readString("active") == name) editor.putString("active", allPresets.first().name)
         editor.apply()
+    }
+
+    /** Export only valid, visible custom profiles; malformed keys remain reserved. */
+    internal fun backupThemeNames(): List<String> = synchronized(mutationLock) {
+        val records = prefs.all
+        val reservedPresets = presetsFor(records.keys).mapTo(HashSet()) { it.name }
+        records.keys.asSequence().filter { it.startsWith("profile:") }.map { it.removePrefix("profile:") }
+            .filter { it !in reservedPresets && readRecord(it, records["profile:$it"]) != null }
+            .sorted().toList()
+    }
+
+    internal fun backupThemes(names: Set<String>): List<ProfileTheme> = synchronized(mutationLock) {
+        val records = prefs.all
+        val reservedPresets = presetsFor(records.keys).mapTo(HashSet()) { it.name }
+        names.sorted().map { name ->
+            require(name !in reservedPresets) { "Not a custom theme" }
+            val theme = requireNotNull(readRecord(name, records["profile:$name"])) { "Theme unavailable" }
+            // Legacy profiles predate the reset baseline; export their current appearance as baseline.
+            val baseline = readRecord(name, records["original:$name"]) ?: theme
+            ProfileTheme(name, encode(theme), encode(baseline))
+        }
+    }
+
+    /** A custom active name is transferable only together with its exact backing record. */
+    internal fun backupActiveName(includedCustomThemes: Set<String>): String? = synchronized(mutationLock) {
+        val name = readString("active") ?: if (!prefs.contains("active")) {
+            ThemeSelectionDefaults.initialName(freshInstall, prefs.all.isEmpty(), presets.any { it.name == "Carbon" })
+        } else null
+        val active = allPresets.take(4).firstOrNull { it.name == name }
+            ?: name?.let(::profile)
+            ?: presets.firstOrNull { it.name == name }
+            ?: allPresets.first()
+        // Same effective default as active(), but a snapshot has no side effects.
+        active.name.takeIf { it in includedCustomThemes || presets.any { preset -> preset.name == it } }
+    }
+
+    private fun decodeBackup(name: String, json: String): KeyboardTheme {
+        ProfileCollectionRules.checkThemeJsonDepth(json)
+        val theme = try { decode(json) }
+        catch (_: Exception) { throw IllegalArgumentException("Invalid profile theme") }
+        // Backup format v1 contains canonical, complete ThemeStore JSON. Reject malformed
+        // or lossy normalized records rather than silently assigning fallback appearance.
+        require(theme.name == name && encode(theme) == json &&
+            theme.gradient.length <= 64 && ProfileArchiveCodec.isPersistableText(theme.gradient) &&
+            ProfileArchiveCodec.isPersistableText(theme.appearance.firstTrail.glyph) &&
+            ProfileArchiveCodec.isPersistableText(theme.appearance.secondTrail.glyph)) {
+            "Invalid profile theme"
+        }
+        return theme
+    }
+
+    internal fun validateBackupThemes(records: List<ProfileTheme>) {
+        val names = TreeSet(String.CASE_INSENSITIVE_ORDER)
+        records.forEach { record ->
+            require(ProfileCollectionRules.validName(record.name) && names.add(record.name)) { "Invalid theme name" }
+            decodeBackup(record.name, record.profileJson)
+            decodeBackup(record.name, record.baselineJson)
+        }
+    }
+
+    internal data class BackupMergeResult(val success: Boolean, val nameMapping: Map<String, String>, val renamed: Int)
+
+    /** Whole theme section in one edit. No existing profile/baseline is overwritten. */
+    internal fun mergeBackupThemes(incoming: List<ProfileTheme>): BackupMergeResult {
+        validateBackupThemes(incoming)
+        // Decode outside the mutation lock. Existing and new name allocation remains locked.
+        val pending = incoming.sortedBy { it.name }.map { record ->
+            decodeBackup(record.name, record.profileJson) to decodeBackup(record.name, record.baselineJson)
+        }
+        return synchronized(mutationLock) {
+            val stored = prefs.all
+            val reserved = TreeSet(String.CASE_INSENSITIVE_ORDER).apply {
+                addAll(allPresets.map { it.name })
+                addAll(stored.keys.mapNotNull {
+                    when {
+                        it.startsWith("profile:") -> it.removePrefix("profile:")
+                        it.startsWith("original:") -> it.removePrefix("original:")
+                        else -> null
+                    }
+                })
+            }
+            val visiblePresets = presetsFor(stored.keys).mapTo(HashSet()) { it.name }
+            val existingNames = stored.keys.asSequence().filter { it.startsWith("profile:") }
+                .map { it.removePrefix("profile:") }.filter { it !in visiblePresets }.sorted().toMutableList()
+            val decodedExisting = mutableMapOf<String, Pair<KeyboardTheme, KeyboardTheme>?>()
+            val newRecords = linkedMapOf<String, Pair<String, String>>()
+            val selectedNames = TreeSet(String.CASE_INSENSITIVE_ORDER).apply { addAll(pending.map { it.first.name }) }
+            val assigned = TreeSet(String.CASE_INSENSITIVE_ORDER)
+            val names = linkedMapOf<String, String>()
+            var renamed = 0
+            for ((theme, baseline) in pending) {
+                // Search all generated suffixes, even if an earlier imported copy was
+                // deleted. Reimporting an identical profile is always idempotent.
+                val identical = existingNames.firstOrNull { candidate ->
+                    if (candidate in assigned ||
+                        (candidate in selectedNames && !candidate.equals(theme.name, ignoreCase = true)) ||
+                        !ProfileCollectionRules.matchesImportedName(candidate, theme.name)) false
+                    else {
+                        val old = if (decodedExisting.containsKey(candidate)) decodedExisting[candidate]
+                        else {
+                            val current = readRecord(candidate, stored["profile:$candidate"])
+                            val original = if (stored.containsKey("original:$candidate"))
+                                readRecord(candidate, stored["original:$candidate"]) else current
+                            (if (current == null || original == null) null else current to original).also {
+                                decodedExisting[candidate] = it
+                            }
+                        }
+                        old != null && encode(old.first.copy(name = theme.name)) == encode(theme) &&
+                            encode(old.second.copy(name = theme.name)) == encode(baseline)
+                    }
+                }
+                if (identical != null) {
+                    names[theme.name] = identical
+                    assigned.add(identical)
+                    continue
+                }
+                var name = theme.name
+                if (name in reserved) {
+                    var ordinal = 1
+                    do { name = ProfileCollectionRules.importedName(theme.name, ordinal++) }
+                    while (name in reserved || name in selectedNames)
+                    renamed++
+                }
+                reserved.add(name)
+                existingNames.add(name)
+                val actual = theme.copy(name = name) to baseline.copy(name = name)
+                decodedExisting[name] = actual
+                newRecords[name] = encode(actual.first) to encode(actual.second)
+                names[theme.name] = name
+                assigned.add(name)
+            }
+            if (newRecords.isEmpty()) return@synchronized BackupMergeResult(true, names, 0)
+            val editor = prefs.edit()
+            newRecords.forEach { (name, pair) ->
+                editor.putString("profile:$name", pair.first).putString("original:$name", pair.second)
+            }
+            if (!editor.commit()) {
+                // commit() may already have updated this process's preferences in memory.
+                val rollback = prefs.edit()
+                newRecords.keys.forEach { rollback.remove("profile:$it").remove("original:$it") }
+                rollback.commit()
+                BackupMergeResult(false, emptyMap(), 0)
+            } else BackupMergeResult(true, names, renamed)
+        }
+    }
+
+    internal enum class BackupActiveResult { SELECTED, UNAVAILABLE, FAILED }
+
+    /** Activate only an available preset or a local theme proven identical to source evidence.
+     * On partial retry, the source record permits finding the imported copy without trusting an
+     * alias that might now belong to an unrelated theme. Identity and mutation share one lock. */
+    internal fun selectBackupActive(
+        sourceName: String,
+        evidence: ProfileTheme?,
+        preferredName: String?,
+    ): BackupActiveResult {
+        val expected = evidence?.let {
+            require(it.name == sourceName) { "Invalid active theme evidence" }
+            decodeBackup(it.name, it.profileJson) to decodeBackup(it.name, it.baselineJson)
+        }
+        return synchronized(mutationLock) {
+            val visiblePresets = presets.mapTo(HashSet()) { it.name }
+            val name = if (expected == null) {
+                sourceName.takeIf { it in visiblePresets }
+            } else {
+                val stored = prefs.all
+                val candidates = stored.keys.asSequence().filter { it.startsWith("profile:") }
+                    .map { it.removePrefix("profile:") }
+                    .filter { it !in visiblePresets && ProfileCollectionRules.matchesImportedName(it, sourceName) }
+                    .sorted().toList()
+                fun matches(candidate: String): Boolean {
+                    val current = readRecord(candidate, stored["profile:$candidate"])
+                    val original = if (stored.containsKey("original:$candidate"))
+                        readRecord(candidate, stored["original:$candidate"]) else current
+                    return current != null && original != null &&
+                        encode(current.copy(name = sourceName)) == encode(expected.first) &&
+                        encode(original.copy(name = sourceName)) == encode(expected.second)
+                }
+                when {
+                    preferredName != null && preferredName in candidates && matches(preferredName) -> preferredName
+                    sourceName in candidates && matches(sourceName) -> sourceName
+                    // Several identical aliases could be independent selected themes with
+                    // different names. Without a receipt or exact name, do not guess.
+                    else -> candidates.filter(::matches).singleOrNull()
+                }
+            } ?: return@synchronized BackupActiveResult.UNAVAILABLE
+            commitBackupActive(name)
+        }
+    }
+
+    private fun commitBackupActive(name: String): BackupActiveResult {
+        val old = prefs.all["active"]
+        if (old == name) return BackupActiveResult.SELECTED
+        if (prefs.edit().putString("active", name).commit()) return BackupActiveResult.SELECTED
+        // Restore an existing malformed value as well rather than dropping user data.
+        val rollback = prefs.edit()
+        when (old) {
+            null -> rollback.remove("active")
+            is String -> rollback.putString("active", old)
+            is Int -> rollback.putInt("active", old)
+            is Long -> rollback.putLong("active", old)
+            is Float -> rollback.putFloat("active", old)
+            is Boolean -> rollback.putBoolean("active", old)
+            is Set<*> -> rollback.putStringSet("active", old.filterIsInstance<String>().toSet())
+        }
+        rollback.commit()
+        return BackupActiveResult.FAILED
     }
 
     // All ThemeStore instances share the same process's preferences and name space.

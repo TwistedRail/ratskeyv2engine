@@ -54,15 +54,19 @@ class RecognitionCache(
     }
 
     @Synchronized
-    fun refreshPersonal(language: Language) {
+    fun refreshPersonal(language: Language, eager: Boolean = true) {
         if (closed || !queuedRefresh.add(language.code)) return
         executor.execute {
             // Allow one follow-up refresh while this one runs, not one per bind.
             queuedRefresh.remove(language.code)
             if (!closed) {
                 dictionaries.refreshPersonal(language)
-                publish(language)
-                stateChanged(language.code)
+                // Profile imports invalidate the repository's personal cache for every
+                // changed language but only refresh snapshots currently resident or active.
+                if (eager || ready(language) != null) {
+                    publish(language)
+                    stateChanged(language.code)
+                }
             }
         }
     }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="picker_emote_use_template">"Use as template"</string>
+    <string name="picker_emote_copied">"Emote copied"</string>
+    <string name="picker_emote_copy_failed">"Could not copy emote"</string>
+    <string name="picker_emote_delete_prompt">"Delete this saved emote?"</string>
+    <string name="picker_emote_delete_confirm">"Delete emote"</string>
+    <string name="picker_emote_change_failed">"Could not save this emote change"</string>
+    <string name="picker_emote_missing">"This emote is no longer saved"</string>
+    <string name="picker_emote_invalid_text">"Unsupported characters"</string>
+</resources>

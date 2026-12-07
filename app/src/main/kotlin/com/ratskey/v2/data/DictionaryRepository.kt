@@ -8,6 +8,7 @@ import android.provider.UserDictionary
 import com.ratskey.engine.RankedLexicon
 import com.ratskey.engine.DictionaryWordKey
 import com.ratskey.engine.WordRecognitionEngine
+import com.ratskey.v2.data.profile.ProfileCollectionRules
 import com.ratskey.v2.layout.Language
 import java.util.Locale
 
@@ -77,6 +78,49 @@ class DictionaryRepository(
         } catch (_: SecurityException) {} catch (_: IllegalArgumentException) {} catch (
             _: SQLiteException) {}
         true
+    }
+
+    /** App-owned entries only; no system dictionary access and no recognition asset load. */
+    internal fun backupOwnedWords(languages: List<Language>): Map<String, List<String>> =
+        synchronized(saveLock) {
+            languages.sortedBy { it.code }.associate { language ->
+                language.code to preferences.getStringSet(language.code, emptySet()).orEmpty().sorted()
+            }.filterValues { it.isNotEmpty() }
+        }
+
+    /**
+     * Merge all selected dictionaries in one preference commit under the same lock as
+     * explicit word saving. Never mirror imported terms into Android's shared provider.
+     */
+    internal fun mergeBackupOwnedWords(entries: Map<Language, List<String>>): Boolean {
+        require(entries.all { (language, words) ->
+            words.all { DictionaryWordKey.isSwipeable(it, language.rules.mapping) }
+        }) { "Invalid profile dictionary" }
+        return synchronized(saveLock) {
+            val previous = linkedMapOf<String, Set<String>?>()
+            val merged = linkedMapOf<String, Set<String>>()
+            for ((language, words) in entries) {
+                val current = preferences.getStringSet(language.code, emptySet()).orEmpty().toSet()
+                val next = ProfileCollectionRules.mergeOwnedWords(current, words, language.rules.locale)
+                if (next != current) {
+                    previous[language.code] = current.takeIf { preferences.contains(language.code) }
+                    merged[language.code] = next
+                }
+            }
+            if (merged.isEmpty()) return@synchronized true
+            val editor = preferences.edit()
+            merged.forEach { (key, value) -> editor.putStringSet(key, value) }
+            val committed = editor.commit()
+            if (!committed) {
+                val rollback = preferences.edit()
+                previous.forEach { (key, value) ->
+                    if (value == null) rollback.remove(key) else rollback.putStringSet(key, value)
+                }
+                rollback.commit()
+            }
+            merged.keys.forEach(personalCache::remove)
+            committed
+        }
     }
 
     private fun personalWords(language: Language): List<String> {

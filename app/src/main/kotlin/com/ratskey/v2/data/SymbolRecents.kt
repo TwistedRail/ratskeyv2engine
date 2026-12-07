@@ -21,6 +21,9 @@ internal object SymbolUsageHistory {
             .take(LIMIT)
     }
 
+    fun remove(history: List<SymbolUsage>, text: String): List<SymbolUsage> =
+        history.filterNot { it.entry.text == text }
+
     fun frequentlyUsed(history: List<SymbolUsage>): List<SymbolEntry> =
         history.sortedByDescending { it.count }.map { it.entry }
 }
@@ -37,16 +40,30 @@ class SymbolRecents(context: Context) {
         if (mode !in modes || entry.text.isEmpty() || entry.text.length > 512) return
         synchronized(lock) {
             val history = SymbolUsageHistory.record(read(mode), entry)
-            val json = JSONArray()
-            history.forEach {
-                json.put(JSONObject().apply {
-                    put("text", it.entry.text)
-                    put("description", it.entry.description.take(512))
-                    put("count", it.count)
-                })
-            }
-            preferences.edit().putString(mode, json.toString()).apply()
+            write(mode, history)
         }
+    }
+
+    /** Removing or renaming a library entry must not leave that exact emote in history. */
+    internal fun remove(mode: String, text: String) {
+        if (mode !in modes) return
+        synchronized(lock) {
+            val history = read(mode)
+            val remaining = SymbolUsageHistory.remove(history, text)
+            if (remaining != history) write(mode, remaining)
+        }
+    }
+
+    private fun write(mode: String, history: List<SymbolUsage>) {
+        val json = JSONArray()
+        history.forEach {
+            json.put(JSONObject().apply {
+                put("text", it.entry.text)
+                put("description", it.entry.description.take(512))
+                put("count", it.count)
+            })
+        }
+        preferences.edit().putString(mode, json.toString()).apply()
     }
 
     fun recent(mode: String): List<SymbolEntry> = synchronized(lock) { read(mode).map { it.entry } }

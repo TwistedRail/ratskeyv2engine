@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="picker_emote_use_template">"استخدام كقالب"</string>
+    <string name="picker_emote_copied">"تم نسخ الرمز النصي"</string>
+    <string name="picker_emote_copy_failed">"تعذّر نسخ الرمز النصي"</string>
+    <string name="picker_emote_delete_prompt">"هل تريد حذف هذا الرمز النصي المحفوظ؟"</string>
+    <string name="picker_emote_delete_confirm">"حذف الرمز النصي"</string>
+    <string name="picker_emote_change_failed">"تعذّر حفظ هذا التغيير"</string>
+    <string name="picker_emote_missing">"لم يعد هذا الرمز النصي محفوظًا"</string>
+    <string name="picker_emote_invalid_text">"أحرف غير مدعومة"</string>
+</resources>

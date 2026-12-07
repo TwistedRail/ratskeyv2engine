@@ -15,7 +15,14 @@ internal sealed interface UiMode {
     data object Typing : UiMode
     data class Browsing(val section: SymbolSection) : UiMode
     /** Priority is fixed when search is opened, independent of the result group being viewed. */
-    data class Searching(val priority: SymbolSection, val creatingEmote: Boolean = false) : UiMode
+    // The optional original is an explicitly saved local emote, not host-editor or query text.
+    // Its lifetime is bounded by this detached draft (including any deferred opening intent).
+    data class Searching(
+        val priority: SymbolSection,
+        val creatingEmote: Boolean = false,
+        val editingEmote: String? = null,
+        val templateEmote: String? = null,
+    ) : UiMode
     data class Filtered(val priority: SymbolSection, val section: SymbolSection = priority) : UiMode
 }
 
@@ -40,6 +47,8 @@ internal sealed interface UiEvent {
     data class ChangeSection(val section: SymbolSection) : UiEvent
     data object OpenSearch : UiEvent
     data object CreateEmote : UiEvent
+    data class EditEmote(val original: String) : UiEvent
+    data class UseEmoteTemplate(val original: String) : UiEvent
     data object ExpandSearch : UiEvent
     data class ShowOverlay(val overlay: UiOverlay) : UiEvent
     data object HideOverlay : UiEvent
@@ -134,6 +143,8 @@ internal class UiTransitionController {
                 if (state.canBrowseSymbols && state.mode == UiMode.Browsing(SymbolSection.EMOTES))
                     state.copy(mode = UiMode.Searching(SymbolSection.EMOTES, creatingEmote = true), overlay = null)
                 else null
+            is UiEvent.EditEmote -> emoteDraftMode(event.original, editing = true)
+            is UiEvent.UseEmoteTemplate -> emoteDraftMode(event.original, editing = false)
             UiEvent.ExpandSearch ->
                 (state.mode as? UiMode.Searching)?.takeUnless { it.creatingEmote }?.let {
                     state.copy(mode = UiMode.Filtered(it.priority), overlay = null)
@@ -150,6 +161,15 @@ internal class UiTransitionController {
                 }
             UiEvent.Close -> state.copy(mode = UiMode.Typing, overlay = null)
         }
+
+    private fun emoteDraftMode(original: String, editing: Boolean): ImeUiState? {
+        if (!state.canBrowseSymbols || original.isBlank() || original.length > 512 ||
+            (state.mode != UiMode.Browsing(SymbolSection.EMOTES) &&
+                (state.mode as? UiMode.Filtered)?.section != SymbolSection.EMOTES)) return null
+        return state.copy(mode = UiMode.Searching(SymbolSection.EMOTES, creatingEmote = true,
+            editingEmote = original.takeIf { editing }, templateEmote = original.takeUnless { editing }),
+            overlay = null)
+    }
 
     /** Start new work after changing query text; opening/closing search invalidates old tokens too. */
     fun searchChanged(): SearchToken? {
