@@ -676,6 +676,46 @@ class TypingSession(
         } else explicitText(value)
     }
 
+    /** One temporary symbol-page insertion, bound to the same editor generation
+     * through all composing callbacks. Preserve the immediate symbol key semantics
+     * (including attached apostrophes/marks) without retaining the gesture itself. */
+    fun insertTemporarySymbol(code: Int): Boolean {
+        if (code < 32 || !Character.isValidCodePoint(code)) return false
+        val owner = EditOwner(activeConnection() ?: return false, identity ?: return false)
+        if (!readyForEdit(owner)) return false
+        reconcileComposition(owner = owner)
+        if (!owns(owner) || writableConnection() == null) return false
+        val value = String(Character.toChars(code))
+        if (policy.literal) return commitText(value, owner)
+        val letter = letterOrMarkText(value)
+        val nonletter = value.length == 1 && value[0] in language?.nonletters.orEmpty()
+        if (letter || nonletter && composing.isNotEmpty()) {
+            if (!prepareNextWord(owner)) return false
+            composing += value
+            manualComposition = true
+            if (value.length == 1 && Character.isLetter(code)) {
+                val geo = geometry
+                val lang = language
+                if (geo != null && lang != null) WordRecognitionEngine.typedTrace(
+                    android.os.SystemClock.uptimeMillis(), geo, value[0], lang.rules.mapping)?.let(traces::add)
+            }
+            if (!composeText(composing, owner) || !owns(owner)) return false
+            manualCandidatesChanged()
+            if (!owns(owner)) return false
+            if (letter) explicitAlternate = true
+            return true
+        }
+        // Ordinary symbol choices settle pending swipe spacing first. A standalone
+        // language-internal connector (apostrophe) follows the existing delimiter path.
+        if (!nonletter && !prepareNextWord(owner)) return false
+        val hadWord = composing.isNotEmpty()
+        val finished = finishWord(owner = owner)
+        if (!owns(owner) || writableConnection() == null || hadWord && !finished) return false
+        if (!commitText(value, owner)) return false
+        pendingSpace = null
+        return owns(owner)
+    }
+
     private fun letterOrMarkText(value: String): Boolean {
         if (value.isEmpty()) return false
         var index = 0

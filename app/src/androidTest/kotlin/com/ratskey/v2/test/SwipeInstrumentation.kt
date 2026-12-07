@@ -886,6 +886,105 @@ class SwipeInstrumentation : Instrumentation() {
             report.appendLine(
                 "PASS symbol drag commits one symbol, restores letters; tap keeps symbol page"
             )
+
+            // RK-024: drive the real IME with distinct pointer IDs. ALT changes the layout,
+            // not touch ownership, and second-finger taps must not close temporary mode.
+            val alt2 = layouts.build("kbd_alt2", symbolBoard.width(), symbolBoard.height() / 4)
+            fun symbolPoint(code: Int, alternate: Boolean = false): Pair<Float, Float> {
+                val key = (if (alternate) alt2 else symbolLayout).keys.first { it.spec.code == code }.geometry
+                return (symbolBoard.left + key.x + key.width / 2f) to
+                    (symbolBoard.top + key.y + key.height / 2f)
+            }
+            val altPoint = symbolPoint(-6)
+            val euroPoint = symbolPoint('€'.code, alternate = true)
+            val ownerId = 5
+            val secondaryId = 12
+            fun temporaryDown(): Long {
+                val time = SystemClock.uptimeMillis()
+                inject(time, time, MotionEvent.ACTION_DOWN, listOf(ownerId to symbolsKey))
+                SystemClock.sleep(180)
+                return time
+            }
+            fun secondaryTap(start: Long, point: Pair<Float, Float>, reorder: Boolean = false) {
+                inject(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_POINTER_DOWN or
+                    (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(ownerId to symbolsKey, secondaryId to point))
+                SystemClock.sleep(25)
+                val pointers = if (reorder) listOf(secondaryId to point, ownerId to symbolsKey)
+                    else listOf(ownerId to symbolsKey, secondaryId to point)
+                if (reorder) inject(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, pointers)
+                val index = if (reorder) 0 else 1
+                inject(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_POINTER_UP or
+                    (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), pointers)
+                SystemClock.sleep(50)
+            }
+            fun ownerUp(start: Long) = inject(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP,
+                listOf(ownerId to symbolsKey))
+            fun expectAlphabetAfter(prefix: String, label: String) {
+                tap(pair('a').first, pair('a').second)
+                await(label) { text(normal) == prefix + "a" }
+            }
+
+            setEditor("")
+            val crossPage = temporaryDown()
+            inject(crossPage, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, listOf(ownerId to altPoint))
+            SystemClock.sleep(80)
+            // A stationary duplicate MOVE on the same ALT must not toggle back.
+            inject(crossPage, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, listOf(ownerId to altPoint))
+            SystemClock.sleep(80)
+            inject(crossPage, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, listOf(ownerId to euroPoint))
+            inject(crossPage, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, listOf(ownerId to euroPoint))
+            await("single owner drag enters second ALT page symbol") { text(normal) == "€" }
+            expectAlphabetAfter("€", "alphabet restored after continuous ALT drag")
+            report.appendLine("PASS RK-024 continuous ALT drag, stationary ALT does not toggle, and release commits one second-page symbol")
+
+            setEditor("")
+            val multiple = temporaryDown()
+            secondaryTap(multiple, symbolPoint('$'.code))
+            await("first secondary symbol while owner stays down") { text(normal) == "\$" }
+            secondaryTap(multiple, symbolPoint('3'.code), reorder = true)
+            secondaryTap(multiple, symbolPoint('4'.code))
+            await("repeated second-finger symbol entry") { text(normal) == "\$34" }
+            secondaryTap(multiple, altPoint)
+            secondaryTap(multiple, euroPoint, reorder = true)
+            await("secondary ALT navigation stays temporary") { text(normal) == "\$34€" }
+            ownerUp(multiple)
+            expectAlphabetAfter("\$34€", "owner release restores alphabet without duplicate symbol")
+            report.appendLine("PASS RK-024 owner hold with repeated second-finger taps, pointer reorder and second-finger ALT navigation")
+
+            setEditor("")
+            val cancelledContact = temporaryDown()
+            val pendingPoint = symbolPoint('$'.code)
+            inject(cancelledContact, SystemClock.uptimeMillis(), MotionEvent.ACTION_POINTER_DOWN or
+                (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(ownerId to symbolsKey, secondaryId to pendingPoint))
+            // Lift the owner first, while the pending secondary tap still belongs to old geometry.
+            inject(cancelledContact, SystemClock.uptimeMillis(), MotionEvent.ACTION_POINTER_UP,
+                listOf(ownerId to symbolsKey, secondaryId to pendingPoint))
+            inject(cancelledContact, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE,
+                listOf(secondaryId to pair('b')))
+            inject(cancelledContact, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP,
+                listOf(secondaryId to pair('b')))
+            expectAlphabetAfter("", "owner-up drains pending secondary without alphabet leakage")
+            report.appendLine("PASS RK-024 owner-up before secondary release discards pending symbol and old contacts")
+
+            setEditor("")
+            val cancelBoth = temporaryDown()
+            secondaryTap(cancelBoth, symbolPoint('$'.code))
+            await("committed secondary symbol before cancellation") { text(normal) == "\$" }
+            val three = symbolPoint('3'.code)
+            inject(cancelBoth, SystemClock.uptimeMillis(), MotionEvent.ACTION_POINTER_DOWN or
+                (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(ownerId to symbolsKey, secondaryId to three))
+            inject(cancelBoth, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL,
+                listOf(ownerId to symbolsKey, secondaryId to three))
+            expectAlphabetAfter("\$", "cancel drains contacts and keeps only prior committed symbol")
+            report.appendLine("PASS RK-024 cancelling multi-touch temporary symbols preserves earlier commits but no pending symbol")
+
+            setEditor("")
+            val stationary = temporaryDown()
+            SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong())
+            ownerUp(stationary)
+            expectAlphabetAfter("", "stationary temporary hold does not leave persistent symbol page")
+            report.appendLine("PASS RK-024 stationary hold restores alphabet; existing short tap remains persistent")
+
             setEditor("")
             menuChoice("Language · ${lang.name}")
             choosePopup(arabic.name)
@@ -939,6 +1038,22 @@ class SwipeInstrumentation : Instrumentation() {
             await("Arabic momentary symbol drag") { text(normal) == "7" }
             val restored = waitForKeyboard()
             check(restored.height() == arabicBoard.height())
+            setEditor("")
+            val arHold = SystemClock.uptimeMillis()
+            inject(arHold, arHold, MotionEvent.ACTION_DOWN, listOf(ownerId to arabicSymbol))
+            SystemClock.sleep(300)
+            check(waitForKeyboard().height() == arabicAltBoard.height())
+            inject(arHold, SystemClock.uptimeMillis(), MotionEvent.ACTION_POINTER_DOWN or
+                (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(ownerId to arabicSymbol, secondaryId to seven))
+            inject(arHold, SystemClock.uptimeMillis(), MotionEvent.ACTION_POINTER_UP or
+                (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(ownerId to arabicSymbol, secondaryId to seven))
+            await("Arabic held-symbol secondary tap across row resize") { text(normal) == "7" }
+            inject(arHold, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, listOf(ownerId to arabicSymbol))
+            check(waitForKeyboard().height() == arabicBoard.height())
+            val heldArabicLetter = arabicPoint('ا'.code)
+            tap(heldArabicLetter.first, heldArabicLetter.second)
+            await("Arabic hold restores letter geometry") { text(normal) == "7ا" }
+            report.appendLine("PASS RK-024 Arabic held symbols preserve pointer ownership across different row counts")
             val globePoint = arabicPoint(-120)
             tap(globePoint.first, globePoint.second)
             SystemClock.sleep(300)
