@@ -1,9 +1,13 @@
 package com.ratskey.v2.data
 
+import com.ratskey.engine.AdaptiveWordModel
 import com.ratskey.engine.WordCandidate
 import java.io.File
 import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -177,6 +181,163 @@ class AdaptiveWordStoreTest {
         queue.drain()
         assertEquals(listOf(true, true), outcomes)
         store.close()
+    }
+
+    @Test
+    fun profileSnapshotWaitsForLoadAndMergeIsDurableAndIdempotent() {
+        val path = folder.newFolder()
+        val languages = setOf("en", "fr")
+        val oldCat = AdaptiveWordModel.Entry("en", "cat", 12000, now - AdaptiveWordModel.HALF_LIFE_MILLIS)
+        val oldCar = AdaptiveWordModel.Entry("en", "car", 9000, now)
+        val newCat = AdaptiveWordModel.Entry("en", "cat", 6000, now)
+        val weakCar = AdaptiveWordModel.Entry("en", "car", 16000, now - AdaptiveWordModel.HALF_LIFE_MILLIS)
+        val french = AdaptiveWordModel.Entry("fr", "été", 3000, now - 1000L)
+        val incoming = listOf(newCat, weakCar, french)
+
+        AdaptiveWordStore(path, { now }).use { store ->
+            assertEquals(2, store.importProfileEntries(listOf(oldCat, oldCar), languages).added)
+        }
+        // A newly opened store loads asynchronously, but the export waits for it.
+        AdaptiveWordStore(path, { now }).use { store ->
+            assertEquals(listOf(oldCar, oldCat), store.snapshotForProfile())
+            val oldRevision = store.resetRevision
+            val imported = store.importProfileEntries(incoming, languages)
+            assertEquals(AdaptiveWordStore.ProfileImportResult(true, 1, 1, 1), imported)
+            assertTrue(store.resetRevision > oldRevision)
+            // Feedback prepared before the import must not overwrite imported state.
+            store.recordIfCurrent("en", "cat", true, oldRevision)
+            val expected = listOf(oldCar, newCat, french)
+            assertEquals(expected, store.snapshotForProfile())
+            assertEquals(AdaptiveWordStore.ProfileImportResult(true, 0, 0, 3),
+                store.importProfileEntries(incoming, languages))
+            assertEquals(expected, store.snapshotForProfile())
+        }
+        AdaptiveWordStore(path, { now }).use { restarted ->
+            assertEquals(listOf(oldCar, newCat, french), restarted.snapshotForProfile())
+        }
+    }
+
+    @Test
+    fun malformedProfileRankingsAreRejectedWithoutChangingState() {
+        val path = folder.newFolder()
+        val languages = setOf("en")
+        val valid = AdaptiveWordModel.Entry("en", "cat", 1000, now)
+        AdaptiveWordStore(path, { now }).use { store ->
+            assertTrue(store.importProfileEntries(listOf(valid), languages).committed)
+            val savedRevision = store.resetRevision
+            val invalid = listOf(
+                listOf(valid, valid),
+                listOf(valid.copy(language = "zz")),
+                listOf(valid.copy(word = "Cat")),
+                listOf(valid.copy(word = "c a t")),
+                listOf(valid.copy(word = "a".repeat(AdaptiveWordModel.MAX_WORD_LENGTH + 1))),
+                listOf(valid.copy(strength = 0)),
+                listOf(valid.copy(strength = AdaptiveWordModel.MAX_STRENGTH + 1)),
+                listOf(valid.copy(updatedAt = -1L)),
+                listOf(valid.copy(updatedAt = Long.MAX_VALUE)),
+                List(AdaptiveWordModel.MAX_ENTRIES + 1) { valid },
+            )
+            for (entries in invalid) {
+                assertThrows(IllegalArgumentException::class.java) { store.validateProfileEntries(entries, languages) }
+                assertThrows(IllegalArgumentException::class.java) { store.importProfileEntries(entries, languages) }
+            }
+            assertEquals(listOf(valid), store.snapshotForProfile())
+            assertEquals(savedRevision, store.resetRevision)
+        }
+    }
+
+    @Test
+    fun profileMergePreservesExistingSlotsAndAdmitsStrongestNewEntriesWithinLimit() {
+        fun letters(number: Int) = buildString {
+            append("word")
+            append(('a'.code + (number / (26 * 26) % 26)).toChar())
+            append(('a'.code + (number / 26 % 26)).toChar())
+            append(('a'.code + (number % 26)).toChar())
+        }
+        val entries = (0 until AdaptiveWordModel.MAX_ENTRIES - 1).map {
+            AdaptiveWordModel.Entry("en", letters(it), 1000, now - 1000L)
+        }
+        val low = AdaptiveWordModel.Entry("en", "newlow", 1000, now)
+        val strong = AdaptiveWordModel.Entry("en", "newstrong", 2000, now)
+        AdaptiveWordStore(folder.newFolder(), { now }).use { store ->
+            assertTrue(store.importProfileEntries(entries, setOf("en")).committed)
+            assertEquals(AdaptiveWordStore.ProfileImportResult(true, 1, 0, 1),
+                store.importProfileEntries(listOf(low, strong), setOf("en")))
+            val result = store.snapshotForProfile().toSet()
+            assertEquals(AdaptiveWordModel.MAX_ENTRIES, result.size)
+            assertTrue(result.containsAll(entries))
+            assertTrue(strong in result)
+            assertFalse(low in result)
+        }
+    }
+
+    @Test
+    fun rankingImportFailureDoesNotChangeMemoryOrDurableData() {
+        val path = folder.newFolder()
+        val initial = AdaptiveWordModel.Entry("en", "cat", 1000, now)
+        val incoming = AdaptiveWordModel.Entry("en", "car", 2000, now)
+        AdaptiveWordStore(path, { now }).use { store ->
+            assertTrue(store.importProfileEntries(listOf(initial), setOf("en")).committed)
+            val revision = store.resetRevision
+            assertTrue(File(path, AdaptiveWordStore.FILE_NAME + ".tmp").mkdir())
+            assertFalse(store.importProfileEntries(listOf(incoming), setOf("en")).committed)
+            assertEquals(revision, store.resetRevision)
+            assertEquals(listOf(initial), store.snapshotForProfile())
+        }
+        AdaptiveWordStore(path, { now }).use { restarted ->
+            assertEquals(listOf(initial), restarted.snapshotForProfile())
+        }
+    }
+
+    @Test
+    fun concurrentLearningDuringProfileStagingIsIncludedByRetry() {
+        runProfileRace(reset = false)
+    }
+
+    @Test
+    fun resetDuringProfileStagingSupersedesImportWithoutResurrectingRankings() {
+        runProfileRace(reset = true)
+    }
+
+    private fun runProfileRace(reset: Boolean) {
+        val path = folder.newFolder()
+        val workerName = "adaptive-profile-store-test"
+        val worker = Executors.newSingleThreadExecutor { Thread(it, workerName) }
+        val caller = Executors.newSingleThreadExecutor()
+        val armed = AtomicBoolean(false)
+        val captured = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val clock = {
+            if (Thread.currentThread().name == workerName && armed.compareAndSet(true, false)) {
+                captured.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            now
+        }
+        val imported = AdaptiveWordModel.Entry("en", "cat", 4000, now)
+        val learned = AdaptiveWordModel.Entry("en", "car", 1000, now)
+        try {
+            AdaptiveWordStore(path, clock, worker).use { store ->
+                assertTrue(store.snapshotForProfile().isEmpty())
+                armed.set(true)
+                val task = caller.submit<AdaptiveWordStore.ProfileImportResult> {
+                    store.importProfileEntries(listOf(imported), setOf("en"))
+                }
+                assertTrue(captured.await(10, TimeUnit.SECONDS))
+                if (reset) store.reset() else store.record("en", "car", false)
+                release.countDown()
+                assertEquals(!reset, task.get(10, TimeUnit.SECONDS).committed)
+                val expected = if (reset) emptyList() else listOf(learned, imported)
+                assertEquals(expected, store.snapshotForProfile())
+            }
+            AdaptiveWordStore(path, { now }).use { restarted ->
+                assertEquals(if (reset) emptyList() else listOf(learned, imported), restarted.snapshotForProfile())
+            }
+        } finally {
+            release.countDown()
+            caller.shutdownNow()
+            worker.shutdownNow()
+        }
     }
 
     private class ManualExecutor : AbstractExecutorService() {
