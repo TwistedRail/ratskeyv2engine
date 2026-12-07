@@ -6,6 +6,7 @@ import com.ratskey.v2.ime.TypingPreferences
 import com.ratskey.v2.layout.LayoutRepository
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.IOException
 
 internal data class ProfileImportReport(
     val completed: Set<ProfileSection>,
@@ -14,6 +15,10 @@ internal data class ProfileImportReport(
     val skippedActiveTheme: Boolean,
     val skippedRankings: Int,
 )
+
+internal enum class ProfileOpenFailure { FILE_ACCESS, FORMAT, VERSION, SECTION }
+internal class ProfileOpenException(val reason: ProfileOpenFailure, val section: ProfileSection? = null) :
+    IOException("Profile could not be opened: ${reason.name}")
 
 /** Called only from a settings worker, after explicit user actions. No host editor access. */
 internal class ProfileRepository(context: Context) {
@@ -31,15 +36,33 @@ internal class ProfileRepository(context: Context) {
         )
         require(archive.sections() == sections)
         validate(archive)
-        return ByteArrayOutputStream().also { ProfileArchiveCodec.write(archive, it) }.toByteArray()
+        return ByteArrayOutputStream().also { JsonProfileArchiveCodec.write(archive, it) }.toByteArray()
     }
 
-    fun decode(input: InputStream): ProfileArchive = ProfileArchiveCodec.read(input).also(::validate)
+    fun decode(input: InputStream): ProfileArchive {
+        val archive = try { JsonProfileArchiveCodec.read(input) }
+        catch (error: Exception) {
+            // Fixed reasons only. Never surface parser exceptions, field values or saved words.
+            if (error.message == "Unsupported JSON profile version")
+                throw ProfileOpenException(ProfileOpenFailure.VERSION)
+            throw ProfileOpenException(ProfileOpenFailure.FORMAT)
+        }
+        validate(archive)
+        return archive
+    }
 
     private fun validate(archive: ProfileArchive) {
-        require(archive.sections().isNotEmpty())
-        collections.validate(archive)
-        archive.rankings?.let { rankings.validateProfileEntries(it, languages) }
+        if (archive.sections().isEmpty()) throw ProfileOpenException(ProfileOpenFailure.FORMAT)
+        val names = archive.themes.orEmpty().map { it.name }.toSet()
+        for (section in archive.sections()) {
+            try {
+                if (section == ProfileSection.RANKINGS) {
+                    rankings.validateProfileEntries(checkNotNull(archive.rankings), languages)
+                } else collections.validate(archive.selected(setOf(section), names))
+            } catch (_: Exception) {
+                throw ProfileOpenException(ProfileOpenFailure.SECTION, section)
+            }
+        }
     }
 
     /** All selected data is validated before touching stores; explicit sections are independent

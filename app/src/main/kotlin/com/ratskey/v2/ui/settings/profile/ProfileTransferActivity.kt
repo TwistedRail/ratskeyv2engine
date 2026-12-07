@@ -17,6 +17,8 @@ import android.widget.Toast
 import com.ratskey.v2.R
 import com.ratskey.v2.data.profile.ProfileArchive
 import com.ratskey.v2.data.profile.ProfileImportReport
+import com.ratskey.v2.data.profile.ProfileOpenException
+import com.ratskey.v2.data.profile.ProfileOpenFailure
 import com.ratskey.v2.data.profile.ProfileRepository
 import com.ratskey.v2.data.profile.ProfileSection
 import com.ratskey.v2.ui.settings.applySettingsInsets
@@ -37,6 +39,7 @@ class ProfileTransferActivity : Activity() {
         val importSections = linkedSetOf<ProfileSection>()
         val importThemes = linkedSetOf<String>()
         var pendingExport: ByteArray? = null
+        var pendingImportUri: Uri? = null
         var status = ""
         val worker = Executors.newSingleThreadExecutor()
         var owner: WeakReference<ProfileTransferActivity>? = null
@@ -105,6 +108,7 @@ class ProfileTransferActivity : Activity() {
             draft.closed = true
             draft.pendingCompletion = null
             draft.pendingExport = null
+            draft.pendingImportUri = null
             draft.worker.shutdown()
         }
         super.onDestroy()
@@ -261,7 +265,14 @@ class ProfileTransferActivity : Activity() {
                 retained.busy = false
                 val deliver: (ProfileTransferActivity) -> Unit = { activity ->
                     finished(activity, result)
-                    if (!activity.isFinishing && !activity.isDestroyed) activity.render()
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.render()
+                        if (!activity.busy) {
+                            val uri = retained.pendingImportUri
+                            retained.pendingImportUri = null
+                            uri?.let(activity::readImport)
+                        }
+                    }
                 }
                 val current = retained.owner?.get()
                 if (current == null || current.isFinishing || current.isDestroyed)
@@ -292,8 +303,8 @@ class ProfileTransferActivity : Activity() {
             @Suppress("DEPRECATION")
             val launched = runCatching {
                 current.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/octet-stream")
-                    .putExtra(Intent.EXTRA_TITLE, "RatsKey-profile.ratskeyprofile"), EXPORT)
+                    .setType("application/json")
+                    .putExtra(Intent.EXTRA_TITLE, "RatsKey-profile.ratskeyprofile.json"), EXPORT)
             }.isSuccess
             if (!launched) {
                 current.draft.pendingExport = null
@@ -336,17 +347,22 @@ class ProfileTransferActivity : Activity() {
                     current.draft.status = current.getString(if (result.isSuccess) R.string.profile_export_done else R.string.profile_export_failed)
                 }
             }
-            IMPORT -> if (uri != null) readImport(uri)
+            IMPORT -> if (uri != null) {
+                if (busy) draft.pendingImportUri = uri else readImport(uri)
+            }
         }
     }
 
     private fun readImport(uri: Uri) {
         runJob(R.string.profile_loading, {
-            contentResolver.openInputStream(uri)?.use(repository::decode) ?: error("No input stream")
+            val stream = try { contentResolver.openInputStream(uri) }
+            catch (_: Exception) { throw ProfileOpenException(ProfileOpenFailure.FILE_ACCESS) }
+                ?: throw ProfileOpenException(ProfileOpenFailure.FILE_ACCESS)
+            stream.use(repository::decode)
         }) { current, result ->
             val source = result.getOrNull()
             if (source == null) {
-                current.draft.status = current.getString(R.string.profile_import_invalid)
+                current.draft.status = current.openFailureText(result.exceptionOrNull())
             } else {
                 current.draft.importArchive = source
                 current.draft.importSections.clear()
@@ -356,6 +372,17 @@ class ProfileTransferActivity : Activity() {
                 current.draft.status = ""
                 current.scroll.scrollTo(0, 0)
             }
+        }
+    }
+
+    private fun openFailureText(error: Throwable?): String {
+        val failure = error as? ProfileOpenException
+        return when (failure?.reason) {
+            ProfileOpenFailure.FILE_ACCESS -> getString(R.string.profile_import_file_access)
+            ProfileOpenFailure.VERSION -> getString(R.string.profile_import_version)
+            ProfileOpenFailure.SECTION -> getString(R.string.profile_import_section_invalid,
+                failure.section?.let(::sectionLabel) ?: getString(R.string.profile_import_heading))
+            else -> getString(R.string.profile_import_invalid)
         }
     }
 

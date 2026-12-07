@@ -5,7 +5,8 @@ import android.content.ContextWrapper
 import com.ratskey.v2.data.EmoteCatalog
 import com.ratskey.v2.data.KeyboardTheme
 import com.ratskey.v2.data.ThemeStore
-import com.ratskey.v2.data.profile.ProfileArchiveCodec
+import com.ratskey.v2.data.profile.JsonProfileArchiveCodec
+import com.ratskey.v2.data.profile.ProfileArchiveValidation
 import com.ratskey.v2.data.profile.ProfileCollections
 import com.ratskey.v2.data.profile.ProfileSection
 import com.ratskey.v2.data.profile.ProfileSettings
@@ -49,13 +50,18 @@ internal object ProfileCollectionsAudit {
             val sections = setOf(ProfileSection.THEMES, ProfileSection.EMOTES,
                 ProfileSection.PERSONAL_DICTIONARY, ProfileSection.SETTINGS)
             val snapshot = ProfileCollections(source).snapshot(sections, setOf(edited.name))
-            val encoded = ByteArrayOutputStream().also { ProfileArchiveCodec.write(snapshot, it) }.toByteArray()
-            check(encoded.size in 1..ProfileArchiveCodec.MAX_BYTES)
-            val profile = ProfileArchiveCodec.read(encoded.inputStream())
-            check(profile == snapshot)
+            val encoded = ByteArrayOutputStream().also { JsonProfileArchiveCodec.write(snapshot, it) }.toByteArray()
+            check(encoded.size in 1..ProfileArchiveValidation.MAX_BYTES)
+            val profile = JsonProfileArchiveCodec.read(encoded.inputStream())
+            check(profile.copy(themes = null) == snapshot.copy(themes = null))
+            check(profile.themes!!.size == snapshot.themes!!.size)
+            for ((a, b) in profile.themes!!.zip(snapshot.themes!!)) {
+                check(a.name == b.name && JsonProfileArchiveCodec.equivalentThemeJson(a.profileJson, b.profileJson) &&
+                    JsonProfileArchiveCodec.equivalentThemeJson(a.baselineJson, b.baselineJson))
+            }
             check(profile.sections() == sections)
-            check(profile.themes!!.single().profileJson == sourceThemes.encode(edited))
-            check(profile.themes!!.single().baselineJson == sourceThemes.encode(baseline))
+            check(JsonProfileArchiveCodec.equivalentThemeJson(profile.themes!!.single().profileJson, sourceThemes.encode(edited)))
+            check(JsonProfileArchiveCodec.equivalentThemeJson(profile.themes!!.single().baselineJson, sourceThemes.encode(baseline)))
             check(profile.settings!!.activeTheme == edited.name)
             check(profile.settings!!.values["font_key_large"] == 46)
             check(!profile.settings!!.values.containsKey("adaptive_word_ranking_reset_revision"))

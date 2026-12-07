@@ -20,7 +20,7 @@ internal object ProfileCollectionRules {
     fun validName(value: String) = value.isNotBlank() &&
         value.length <= MAX_NAME_BYTES &&
         value.toByteArray(Charsets.UTF_8).size <= MAX_NAME_BYTES &&
-        ProfileArchiveCodec.isPersistableText(value)
+        ProfileArchiveValidation.isPersistableText(value)
 
     /** Reserve room for collision suffix without splitting supplementary characters. */
     fun importedName(source: String, ordinal: Int): String {
@@ -59,7 +59,7 @@ internal object ProfileCollectionRules {
     fun checkThemeJsonDepth(json: String) {
         require(json.length <= MAX_THEME_JSON_BYTES &&
             json.toByteArray(Charsets.UTF_8).size <= MAX_THEME_JSON_BYTES &&
-            ProfileArchiveCodec.isPersistableText(json)) { "Invalid theme record" }
+            ProfileArchiveValidation.isPersistableText(json)) { "Invalid theme record" }
         ThemeJsonPreflight(json).check()
     }
 

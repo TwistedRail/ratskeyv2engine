@@ -1,7 +1,7 @@
 package com.ratskey.v2.data
 
 import android.content.Context
-import com.ratskey.v2.data.profile.ProfileArchiveCodec
+import com.ratskey.v2.data.profile.ProfileArchiveValidation
 import java.util.Locale
 
 /** Shared local emote collection for browsing and search. Custom items remain in the legacy store. */
@@ -130,7 +130,7 @@ class EmoteCatalog(context: Context) {
         internal fun issue(text: String, custom: Set<String>): SaveIssue? = when {
             text.isBlank() -> SaveIssue.BLANK
             text.length > 512 -> SaveIssue.TOO_LONG
-            !ProfileArchiveCodec.isPersistableText(text) -> SaveIssue.INVALID_TEXT
+            !ProfileArchiveValidation.isPersistableText(text) -> SaveIssue.INVALID_TEXT
             text in custom || defaults.any { it.text == text } -> SaveIssue.DUPLICATE
             else -> null
         }
@@ -143,7 +143,7 @@ class EmoteCatalog(context: Context) {
 
         internal fun validateBackup(custom: List<String>) {
             require(custom.toSet().size == custom.size && custom.all {
-                it.isNotBlank() && it.length <= 512 && ProfileArchiveCodec.isPersistableText(it)
+                it.isNotBlank() && it.length <= 512 && ProfileArchiveValidation.isPersistableText(it)
             }) { "Invalid custom emote" }
         }
 

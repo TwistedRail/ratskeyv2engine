@@ -26,7 +26,7 @@
     <string name="profile_import_working">"جارٍ استيراد العناصر المحددة…"</string>
     <string name="profile_export_done">"تم حفظ الملف الشخصي."</string>
     <string name="profile_export_failed">"تعذر تصدير الملف الشخصي. تحقق من الوجهة وحجم الملف؛ لم تتغير بيانات لوحة المفاتيح."</string>
-    <string name="profile_import_invalid">"تعذر فتح الملف الشخصي. قد يكون غير صالح أو غير مدعوم أو كبيرًا جدًا. لم تتغير بيانات لوحة المفاتيح."</string>
+    <string name="profile_import_invalid">"تعذر فتح ملف JSON الشخصي. اختر ملفًا صالحًا بامتداد .ratskeyprofile.json (بحد أقصى 8 ميغابايت). لم تتغير بيانات لوحة المفاتيح."</string>
     <string name="profile_import_finished">"تم الاستيراد: %1$s"</string>
     <string name="profile_import_none">"لم يتم استيراد أي قسم."</string>
     <string name="profile_import_failed_sections">"تعذر استيراد: %1$s. يمكنك إعادة محاولة هذه الأقسام."</string>
@@ -38,4 +38,7 @@
     <string name="profile_export_retry">"فُقدت مسودة التصدير. اختر الأقسام وحاول مرة أخرى."</string>
     <string name="profile_empty_selection">"اختر قسمًا أو سمة واحدة على الأقل."</string>
     <string name="profile_import_uncertain">"تعذر إكمال الاستيراد. راجع مجموعاتك قبل إعادة المحاولة."</string>
+    <string name="profile_import_file_access">"تعذرت قراءة الملف المحدد. حاول حفظه محليًا وفتحه مرة أخرى."</string>
+    <string name="profile_import_version">"يستخدم ملف JSON الشخصي إصدارًا غير مدعوم. لم تتغير البيانات."</string>
+    <string name="profile_import_section_invalid">"تمت قراءة ملف JSON الشخصي، لكن تعذر التحقق من %1$s. لم تتغير بيانات لوحة المفاتيح."</string>
 </resources>

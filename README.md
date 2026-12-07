@@ -65,9 +65,10 @@ the app targets API 35.
 
 Open **Settings → System & Privacy → Import / export profile**. Select all sections for a
 device migration, or select individual sections (and individual custom themes) to share
-only those items. The app uses Android's document chooser to save or open a versioned
-`.ratskeyprofile` file. There is no automatic upload or network access.
+only those items. The app uses Android's document chooser to save or open a versioned, readable JSON
+`.ratskeyprofile.json` file. There is no automatic upload or network access.
 
+Only the JSON format is accepted; the previous experimental binary format is not imported.
 Imports are validated before confirmation. Custom themes keep their reset baselines and
 name conflicts preserve both versions. Custom emotes, app-owned personal dictionary words
 and learned rankings merge without replacing unrelated entries; selected keyboard settings

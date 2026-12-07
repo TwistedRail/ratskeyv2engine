@@ -104,3 +104,4 @@ mise.local.toml
 
 # User-created profile backups may contain personal dictionary and emote data.
 *.ratskeyprofile
+*.ratskeyprofile.json

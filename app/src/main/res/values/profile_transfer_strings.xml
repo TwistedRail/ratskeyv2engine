@@ -26,7 +26,7 @@
     <string name="profile_import_working">"Importing selected items…"</string>
     <string name="profile_export_done">"Profile saved."</string>
     <string name="profile_export_failed">"Could not export the profile. Check the destination and the file size; no keyboard data was changed."</string>
-    <string name="profile_import_invalid">"Could not open this profile. It may be invalid, unsupported or too large. No keyboard data was changed."</string>
+    <string name="profile_import_invalid">"Could not open this JSON profile. Select a valid .ratskeyprofile.json file (maximum 8 MB). No keyboard data was changed."</string>
     <string name="profile_import_finished">"Imported: %1$s"</string>
     <string name="profile_import_none">"No sections were imported."</string>
     <string name="profile_import_failed_sections">"Could not import: %1$s. You can retry these sections."</string>
@@ -38,4 +38,7 @@
     <string name="profile_export_retry">"The export draft was lost. Select the sections and try again."</string>
     <string name="profile_empty_selection">"Select at least one section or theme."</string>
     <string name="profile_import_uncertain">"Import could not finish. Review your collections before retrying."</string>
+    <string name="profile_import_file_access">"Could not read the selected file. Try saving it locally and reopening it."</string>
+    <string name="profile_import_version">"This JSON profile uses an unsupported version. No data was changed."</string>
+    <string name="profile_import_section_invalid">"The JSON profile was readable, but %1$s failed validation. No keyboard data was changed."</string>
 </resources>

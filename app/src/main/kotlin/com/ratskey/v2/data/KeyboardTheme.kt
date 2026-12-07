@@ -2,7 +2,8 @@ package com.ratskey.v2.data
 
 import android.content.Context
 import android.graphics.Color
-import com.ratskey.v2.data.profile.ProfileArchiveCodec
+import com.ratskey.v2.data.profile.JsonProfileArchiveCodec
+import com.ratskey.v2.data.profile.ProfileArchiveValidation
 import com.ratskey.v2.data.profile.ProfileCollectionRules
 import com.ratskey.v2.data.profile.ProfileTheme
 import java.util.TreeSet
@@ -471,10 +472,10 @@ class ThemeStore(context: Context) {
         catch (_: Exception) { throw IllegalArgumentException("Invalid profile theme") }
         // Backup format v1 contains canonical, complete ThemeStore JSON. Reject malformed
         // or lossy normalized records rather than silently assigning fallback appearance.
-        require(theme.name == name && encode(theme) == json &&
-            theme.gradient.length <= 64 && ProfileArchiveCodec.isPersistableText(theme.gradient) &&
-            ProfileArchiveCodec.isPersistableText(theme.appearance.firstTrail.glyph) &&
-            ProfileArchiveCodec.isPersistableText(theme.appearance.secondTrail.glyph)) {
+        require(theme.name == name && JsonProfileArchiveCodec.equivalentThemeJson(encode(theme), json) &&
+            theme.gradient.length <= 64 && ProfileArchiveValidation.isPersistableText(theme.gradient) &&
+            ProfileArchiveValidation.isPersistableText(theme.appearance.firstTrail.glyph) &&
+            ProfileArchiveValidation.isPersistableText(theme.appearance.secondTrail.glyph)) {
             "Invalid profile theme"
         }
         return theme
