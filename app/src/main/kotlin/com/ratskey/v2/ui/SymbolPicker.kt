@@ -546,6 +546,15 @@ class SymbolPicker(
         return true
     }
 
+    private enum class ManagementAction(val labelRes: Int, val iconRes: Int) {
+        COPY(R.string.action_copy, R.drawable.ic_emote_copy),
+        EDIT(R.string.action_edit, R.drawable.ic_emote_edit),
+        DELETE(R.string.action_delete, R.drawable.ic_emote_delete),
+        CONFIRM_DELETE(R.string.picker_emote_delete_confirm, R.drawable.ic_emote_delete),
+        CANCEL(R.string.action_cancel, R.drawable.ic_emote_cancel),
+        TEMPLATE(R.string.picker_emote_use_template, R.drawable.ic_emote_template),
+    }
+
     private fun longPress(anchor: View, position: Int): Boolean {
         val entry = entries.getOrNull(position) ?: return false
         val tab = state
@@ -561,8 +570,8 @@ class SymbolPicker(
             entries.getOrNull(position) == entry && !emotes.isStaleCustomEntry(entry)
         fun mutableCustom() = valid() && allowHistory() && emotes.isCustomEntry(entry)
         val custom = emotes.isCustomEntry(entry)
-        val actions = buildList<Pair<String, () -> Unit>> {
-            if (allowEmoteCopy()) add(context.getString(R.string.action_copy) to {
+        val actions = buildList<Pair<ManagementAction, () -> Unit>> {
+            if (allowEmoteCopy()) add(ManagementAction.COPY to {
                 if (valid() && allowEmoteCopy()) {
                     val success = runCatching {
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -578,13 +587,13 @@ class SymbolPicker(
             })
             if (allowHistory()) {
                 if (custom && editEmote != null) {
-                    add(context.getString(R.string.action_edit) to {
+                    add(ManagementAction.EDIT to {
                         if (mutableCustom()) editEmote.invoke(entry.text)
                     })
-                    add(context.getString(R.string.action_delete) to {
+                    add(ManagementAction.DELETE to {
                         if (mutableCustom()) showManagementPopup(anchor,
                             context.getString(R.string.picker_emote_delete_prompt), listOf(
-                                context.getString(R.string.picker_emote_delete_confirm) to {
+                                ManagementAction.CONFIRM_DELETE to {
                                     if (mutableCustom()) {
                                         if (emotes.remove(entry.text)) {
                                             recents.remove("emotes", entry.text)
@@ -594,11 +603,11 @@ class SymbolPicker(
                                         } else setStatus(tab, context.getString(R.string.picker_emote_change_failed))
                                     }
                                 },
-                                context.getString(R.string.action_cancel) to {},
+                                ManagementAction.CANCEL to {},
                             ))
                     })
                 } else if (!custom && templateEmote != null) {
-                    add(context.getString(R.string.picker_emote_use_template) to {
+                    add(ManagementAction.TEMPLATE to {
                         if (valid() && allowHistory() && !emotes.isCustomEntry(entry))
                             templateEmote.invoke(entry.text)
                     })
@@ -610,7 +619,7 @@ class SymbolPicker(
     }
 
     /** Nonfocusable like the IME's existing menu, so opening it never swaps editors. */
-    private fun showManagementPopup(anchor: View, title: String?, actions: List<Pair<String, () -> Unit>>) {
+    private fun showManagementPopup(anchor: View, title: String?, actions: List<Pair<ManagementAction, () -> Unit>>) {
         dismissManagementPopup()
         if (closed || !isShown || !anchor.isAttachedToWindow) return
         val column = LinearLayout(context).apply {
@@ -623,20 +632,36 @@ class SymbolPicker(
             setTextColor(tokens.primaryText)
             setPadding(dp(8), dp(8), dp(8), dp(4))
         }, LayoutParams(-1, -2))
-        actions.forEach { (label, action) ->
+        actions.forEachIndexed { index, (item, action) ->
+            val label = context.getString(item.labelRes)
             column.addView(button(label) {
                 dismissManagementPopup()
                 action()
             }.apply {
                 isSingleLine = false
-                maxLines = 3
-            }, LayoutParams(-1, -2))
+                maxLines = Int.MAX_VALUE
+                ellipsize = null
+                textSize = 26f
+                minHeight = dp(72)
+                gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                val icon = context.getDrawable(item.iconRes)?.mutate()?.apply {
+                    setTint(tokens.primaryText)
+                    setBounds(0, 0, dp(26), dp(26))
+                }
+                setCompoundDrawables(icon, null, null, null)
+                compoundDrawablePadding = dp(12)
+            }, LayoutParams(-1, -2).apply {
+                // The chip already has a 4dp inset on each side of its height.
+                // Add 16dp separation to triple the visual gap between items.
+                if (index > 0) topMargin = dp(16)
+            })
         }
         // IME windows can report misleading space below an anchor. Measure the
         // complete menu and keep it inside the actually visible picker instead.
         val visible = Rect()
         if (!getLocalVisibleRect(visible) || visible.isEmpty) return
-        val popupWidth = dp(216).coerceAtMost(visible.width())
+        val popupWidth = dp(300).coerceAtMost(visible.width())
         column.measure(
             MeasureSpec.makeMeasureSpec(popupWidth, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
