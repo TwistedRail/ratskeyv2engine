@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_transfer_title">"Import / export profile"</string>
+    <string name="profile_transfer_row">"Import / export profile  ›"</string>
+    <string name="profile_transfer_note">"Back up this keyboard’s settings and collections, or share just the items you choose. Your file is not encrypted; saved words, learned rankings and custom emotes may contain personal information."</string>
+    <string name="profile_export_heading">"Export profile"</string>
+    <string name="profile_import_heading">"Choose what to import"</string>
+    <string name="profile_select_all">"Select all"</string>
+    <string name="profile_clear_selection">"Clear selection"</string>
+    <string name="profile_section_themes">"Custom themes"</string>
+    <string name="profile_section_emotes">"Custom emotes"</string>
+    <string name="profile_section_dictionary">"Personal dictionary"</string>
+    <string name="profile_section_rankings">"Learned word rankings"</string>
+    <string name="profile_section_settings">"Keyboard settings"</string>
+    <string name="profile_theme_none">"No custom themes are saved."</string>
+    <string name="profile_theme_select">"Choose individual themes"</string>
+    <string name="profile_item_count">"%1$s · %2$d items"</string>
+    <string name="profile_export_selected">"Export selected profile"</string>
+    <string name="profile_import_file">"Open profile file…"</string>
+    <string name="profile_import_selected">"Import selected items"</string>
+    <string name="profile_confirm_title">"Import selected profile?"</string>
+    <string name="profile_confirm_note">"Existing themes, emotes and dictionary items are kept; new items are merged. Name conflicts keep both themes. Selected keyboard settings replace their current values. Nothing is imported until you confirm."</string>
+    <string name="profile_loading">"Loading profile…"</string>
+    <string name="profile_export_preparing">"Preparing selected items…"</string>
+    <string name="profile_export_writing">"Writing profile…"</string>
+    <string name="profile_import_working">"Importing selected items…"</string>
+    <string name="profile_export_done">"Profile saved."</string>
+    <string name="profile_export_failed">"Could not export the profile. Check the destination and the file size; no keyboard data was changed."</string>
+    <string name="profile_import_invalid">"Could not open this profile. It may be invalid, unsupported or too large. No keyboard data was changed."</string>
+    <string name="profile_import_finished">"Imported: %1$s"</string>
+    <string name="profile_import_none">"No sections were imported."</string>
+    <string name="profile_import_failed_sections">"Could not import: %1$s. You can retry these sections."</string>
+    <string name="profile_import_renamed">"Conflicting themes saved with new names: %1$d"</string>
+    <string name="profile_import_skipped_active">"The original active theme was not available; the current theme is unchanged."</string>
+    <string name="profile_import_skipped_rankings">"Ranking entries kept unchanged or omitted by the local limit: %1$d"</string>
+    <string name="profile_import_cancel">"Cancel import"</string>
+    <string name="profile_busy_note">"Please wait for the current operation to finish."</string>
+    <string name="profile_export_retry">"The export draft was lost. Select the sections and try again."</string>
+    <string name="profile_empty_selection">"Select at least one section or theme."</string>
+    <string name="profile_import_uncertain">"Import could not finish. Review your collections before retrying."</string>
+</resources>

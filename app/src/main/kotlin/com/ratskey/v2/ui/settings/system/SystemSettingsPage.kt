@@ -1,6 +1,7 @@
 package com.ratskey.v2.ui.settings.system
 
 import android.app.Activity
+import android.content.Intent
 import com.ratskey.v2.diagnostics.Diagnostics
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -9,6 +10,7 @@ import com.ratskey.v2.ui.KeyboardDisplayBar
 import com.ratskey.v2.ui.settings.SettingsCategoryActivity
 import com.ratskey.v2.ui.settings.SettingsPage
 import com.ratskey.v2.ui.settings.designsystem.SettingsChrome
+import com.ratskey.v2.ui.settings.profile.ProfileTransferActivity
 
 internal class SystemSettingsPage(
     activity: Activity,
@@ -37,6 +39,10 @@ internal class SystemSettingsPage(
         privacy.addView(chrome.text(label(R.string.settings_adaptive_ranking_privacy_note), 13f, muted = true))
         chrome.addRow(privacy, button(label(R.string.settings_manage_learned_rankings)) {
             activity.startActivity(SettingsCategoryActivity.intent(activity, SettingsCategoryActivity.Category.TYPING))
+        })
+        val profile = chrome.card(body)
+        chrome.addRow(profile, button(label(R.string.profile_transfer_row)) {
+            activity.startActivity(Intent(activity, ProfileTransferActivity::class.java))
         })
         Diagnostics.settingsEntry(activity)?.let { (title, intent) ->
             val diagnostics = chrome.card(body)

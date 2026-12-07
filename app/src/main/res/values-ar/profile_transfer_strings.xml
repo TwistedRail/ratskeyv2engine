@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_transfer_title">"استيراد / تصدير الملف الشخصي"</string>
+    <string name="profile_transfer_row">"استيراد / تصدير الملف الشخصي  ›"</string>
+    <string name="profile_transfer_note">"احتفظ بنسخة احتياطية من إعدادات لوحة المفاتيح ومجموعاتها، أو شارك العناصر التي تختارها فقط. الملف غير مشفّر، وقد تحتوي الكلمات المحفوظة والترتيبات المتعلّمة والرموز النصية المخصصة على معلومات شخصية."</string>
+    <string name="profile_export_heading">"تصدير الملف الشخصي"</string>
+    <string name="profile_import_heading">"اختر ما تريد استيراده"</string>
+    <string name="profile_select_all">"تحديد الكل"</string>
+    <string name="profile_clear_selection">"مسح التحديد"</string>
+    <string name="profile_section_themes">"السمات المخصصة"</string>
+    <string name="profile_section_emotes">"الرموز النصية المخصصة"</string>
+    <string name="profile_section_dictionary">"القاموس الشخصي"</string>
+    <string name="profile_section_rankings">"ترتيبات الكلمات المتعلّمة"</string>
+    <string name="profile_section_settings">"إعدادات لوحة المفاتيح"</string>
+    <string name="profile_theme_none">"لا توجد سمات مخصصة محفوظة."</string>
+    <string name="profile_theme_select">"اختر السمات بشكل فردي"</string>
+    <string name="profile_item_count">"%1$s · %2$d عناصر"</string>
+    <string name="profile_export_selected">"تصدير العناصر المحددة"</string>
+    <string name="profile_import_file">"فتح ملف شخصي…"</string>
+    <string name="profile_import_selected">"استيراد العناصر المحددة"</string>
+    <string name="profile_confirm_title">"استيراد الملف الشخصي المحدد؟"</string>
+    <string name="profile_confirm_note">"سيتم الاحتفاظ بالسمات والرموز النصية وعناصر القاموس الحالية ودمج العناصر الجديدة. عند تعارض الأسماء، سيتم الاحتفاظ بالسمتين. تحل إعدادات لوحة المفاتيح المحددة محل القيم الحالية. لن يتم استيراد أي شيء حتى تؤكد."</string>
+    <string name="profile_loading">"جارٍ تحميل الملف الشخصي…"</string>
+    <string name="profile_export_preparing">"جارٍ إعداد العناصر المحددة…"</string>
+    <string name="profile_export_writing">"جارٍ كتابة الملف الشخصي…"</string>
+    <string name="profile_import_working">"جارٍ استيراد العناصر المحددة…"</string>
+    <string name="profile_export_done">"تم حفظ الملف الشخصي."</string>
+    <string name="profile_export_failed">"تعذر تصدير الملف الشخصي. تحقق من الوجهة وحجم الملف؛ لم تتغير بيانات لوحة المفاتيح."</string>
+    <string name="profile_import_invalid">"تعذر فتح الملف الشخصي. قد يكون غير صالح أو غير مدعوم أو كبيرًا جدًا. لم تتغير بيانات لوحة المفاتيح."</string>
+    <string name="profile_import_finished">"تم الاستيراد: %1$s"</string>
+    <string name="profile_import_none">"لم يتم استيراد أي قسم."</string>
+    <string name="profile_import_failed_sections">"تعذر استيراد: %1$s. يمكنك إعادة محاولة هذه الأقسام."</string>
+    <string name="profile_import_renamed">"سمات متعارضة حُفظت بأسماء جديدة: %1$d"</string>
+    <string name="profile_import_skipped_active">"السمة النشطة الأصلية غير متاحة؛ لم تتغير السمة الحالية."</string>
+    <string name="profile_import_skipped_rankings">"عناصر الترتيب التي لم تتغير أو تخطّاها الحد المحلي: %1$d"</string>
+    <string name="profile_import_cancel">"إلغاء الاستيراد"</string>
+    <string name="profile_busy_note">"يرجى الانتظار حتى تنتهي العملية الحالية."</string>
+    <string name="profile_export_retry">"فُقدت مسودة التصدير. اختر الأقسام وحاول مرة أخرى."</string>
+    <string name="profile_empty_selection">"اختر قسمًا أو سمة واحدة على الأقل."</string>
+    <string name="profile_import_uncertain">"تعذر إكمال الاستيراد. راجع مجموعاتك قبل إعادة المحاولة."</string>
+</resources>

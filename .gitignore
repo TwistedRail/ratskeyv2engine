@@ -101,3 +101,6 @@ mise.local.toml
 
 # Opt-in diagnostic exports and local captures (never commit ZIP or extracted CSV/TXT).
 /diagnostic-exports/
+
+# User-created profile backups may contain personal dictionary and emote data.
+*.ratskeyprofile

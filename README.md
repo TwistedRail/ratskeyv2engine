@@ -61,6 +61,23 @@ the app targets API 35.
 - Offline emoji search, Unicode search by name/code point/Alt code/LaTeX, and text emotes.
 - Separate Kotlin theme profiles with presets, custom colors and vertical/horizontal gradients.
 
+## Profile backup and sharing
+
+Open **Settings → System & Privacy → Import / export profile**. Select all sections for a
+device migration, or select individual sections (and individual custom themes) to share
+only those items. The app uses Android's document chooser to save or open a versioned
+`.ratskeyprofile` file. There is no automatic upload or network access.
+
+Imports are validated before confirmation. Custom themes keep their reset baselines and
+name conflicts preserve both versions. Custom emotes, app-owned personal dictionary words
+and learned rankings merge without replacing unrelated entries; selected keyboard settings
+restore their values. Include the active custom theme in the backup to restore that selection;
+a settings-only file will not activate an unrelated custom theme by name. A profile never includes diagnostic captures, live editor history,
+caches or other apps' system dictionary entries.
+
+Profile files are **not encrypted** and may contain personal words or custom emotes.
+Share only the sections you intend to share, and keep private backups out of source control.
+
 ## Architecture
 
 ```

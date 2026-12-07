@@ -46,6 +46,7 @@ class SwipeInstrumentation : Instrumentation() {
     private var diagnosticAuditOnly = false
     private var phase1TypingAuditOnly = false
     private var phase1ResourceSoakOnly = false
+    private var profileTransferAuditOnly = false
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -72,6 +73,7 @@ class SwipeInstrumentation : Instrumentation() {
         diagnosticAuditOnly = arguments?.getString("diagnosticAuditOnly") == "true"
         phase1TypingAuditOnly = arguments?.getString("phase1TypingAuditOnly") == "true"
         phase1ResourceSoakOnly = arguments?.getString("phase1ResourceSoakOnly") == "true"
+        profileTransferAuditOnly = arguments?.getString("profileTransferAuditOnly") == "true"
         start()
     }
 
@@ -88,6 +90,12 @@ class SwipeInstrumentation : Instrumentation() {
 
     override fun onStart() {
         try {
+            if (profileTransferAuditOnly) {
+                report.appendLine(ProfileCollectionsAudit.run(targetContext))
+                report.appendLine(ProfileTransferAudit.run(this))
+                finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\n$report") })
+                return
+            }
             if (diagnosticAuditOnly) {
                 runOnMainSync { report.appendLine(DiagnosticsAudit.run(targetContext)) }
                 finish(Activity.RESULT_OK, Bundle().apply { putString("stream", "\n$report") })
@@ -1759,7 +1767,34 @@ class SwipeInstrumentation : Instrumentation() {
         val emotePrefs = targetContext.getSharedPreferences("emotes", 0)
         val priorCustom = emotePrefs.getStringSet("custom", emptySet()).orEmpty().toSet()
         val savedEmote = " rkcustomemote "
-        val draftBaseline = priorCustom - savedEmote
+        val editedEmote = savedEmote + "x"
+        val builtIn = "(◕‿◕)"
+        val fromTemplate = builtIn + "x"
+        val draftBaseline = priorCustom - savedEmote - editedEmote - fromTemplate
+        val usagePrefs = targetContext.getSharedPreferences("symbol_recents", 0)
+        val priorUsage = usagePrefs.getString("emotes", null)
+        val usage = com.ratskey.v2.data.SymbolRecents(targetContext)
+        fun longPressEmote(value: String) {
+            var bounds: Rect? = null
+            await("visible emote tile for long press") {
+                val tile = nodes().firstOrNull { it.text?.toString() == value && it.isVisibleToUser }
+                if (tile != null) bounds = Rect().apply { tile.getBoundsInScreen(this) }
+                bounds?.let { it.width() > 0 && it.height() > 0 } == true
+            }
+            val rect = checkNotNull(bounds)
+            val point = rect.exactCenterX() to rect.exactCenterY()
+            val down = SystemClock.uptimeMillis()
+            inject(down, down, MotionEvent.ACTION_DOWN, listOf(0 to point))
+            SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 200)
+            inject(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, listOf(0 to point))
+        }
+        fun popupItem(label: String): AccessibilityNodeInfo? =
+            uiAutomation.windows.asSequence().mapNotNull { it.root }.flatMap { root ->
+                root.findAccessibilityNodeInfosByText(label).asSequence()
+            }.firstOrNull { it.text?.toString() == label && it.isClickable && it.isVisibleToUser }
+        fun menuAction(label: String) = await("emote popup action $label") {
+            popupItem(label)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
         emotePrefs.edit().putStringSet("custom", draftBaseline).commit()
         try {
             click("☺ Emoji")
@@ -1792,11 +1827,73 @@ class SwipeInstrumentation : Instrumentation() {
             click("Cancel")
             await("duplicate cancel returns to collection") { findCandidate("Add a custom emote") != null }
             check(text(normal) == hostAfterGrid + "b")
+
+            // Long press opens exact saved-item actions; edit is the same isolated draft.
+            usage.record("emotes", com.ratskey.v2.data.SymbolEntry(savedEmote, "Custom text emote"))
+            longPressEmote(savedEmote)
+            menuAction("Edit")
+            await("edit draft is prefilled exactly") { has(savedEmote + "│") }
+            press(waitForKeyboard(), 'x'.code)
+            await("edit draft changes locally") { has(editedEmote + "│") }
+            click("Cancel")
+            await("cancel edit returns to collection") { findCandidate("Add a custom emote") != null }
+            check(savedEmote in emotePrefs.getStringSet("custom", emptySet()).orEmpty())
+            check(editedEmote !in emotePrefs.getStringSet("custom", emptySet()).orEmpty())
+
+            longPressEmote(savedEmote)
+            menuAction("Edit")
+            press(waitForKeyboard(), 'x'.code)
+            await("edit changed exactly") { has(editedEmote + "│") }
+            click("Save")
+            await("replacement saves atomically") {
+                val custom = emotePrefs.getStringSet("custom", emptySet()).orEmpty()
+                editedEmote in custom && savedEmote !in custom &&
+                    findCandidate("Add a custom emote") != null
+            }
+            check(usage.recent("emotes").none { it.text == savedEmote })
+            longPressEmote(editedEmote)
+            menuAction("Delete")
+            menuAction("Cancel")
+            check(editedEmote in emotePrefs.getStringSet("custom", emptySet()).orEmpty())
+            usage.record("emotes", com.ratskey.v2.data.SymbolEntry(editedEmote, "Custom text emote"))
+            longPressEmote(editedEmote)
+            menuAction("Delete")
+            menuAction("Delete emote")
+            await("confirmed deletion removes only edited custom entry") {
+                emotePrefs.getStringSet("custom", emptySet()).orEmpty() == draftBaseline
+            }
+            check(usage.frequent("emotes").none { it.text == editedEmote })
+
+            // The default row stays immutable. Template starts a new duplicate draft;
+            // after user changes it the new item is custom, the source remains built-in.
+            click("All")
+            longPressEmote(builtIn)
+            await("built-in copy/template actions") {
+                popupItem("Copy") != null && popupItem("Use as template") != null
+            }
+            check(popupItem("Edit") == null && popupItem("Delete") == null)
+            // Test template without reading or changing the device's clipboard in the audit.
+            menuAction("Use as template")
+            await("template starts duplicate draft") { pickerHas("Already exists") }
+            check(findCandidate("Save") == null)
+            press(waitForKeyboard(), 'x'.code)
+            await("changed template is an independent draft") { has(fromTemplate + "│") }
+            click("Save")
+            await("template creates a custom copy") {
+                fromTemplate in emotePrefs.getStringSet("custom", emptySet()).orEmpty() &&
+                    findCandidate("Add a custom emote") != null
+            }
+            click("All")
+            await("built-in still available") { nodes().any { it.text?.toString() == builtIn && it.isVisibleToUser } }
+            check(text(normal) == hostAfterGrid + "b") { "Emote management altered host text" }
             click("×")
             waitForKeyboard()
-            report.appendLine("PASS RK-025 custom emote creation is detached, cancel is non-persistent, exact save is explicit and duplicate save disabled")
+            report.appendLine("PASS RK-025 detached emote creation/edit/template, exact copy control, confirmed delete and scoped recents cleanup")
         } finally {
             emotePrefs.edit().putStringSet("custom", priorCustom).commit()
+            val edit = usagePrefs.edit()
+            if (priorUsage == null) edit.remove("emotes") else edit.putString("emotes", priorUsage)
+            edit.commit()
         }
     }
 
