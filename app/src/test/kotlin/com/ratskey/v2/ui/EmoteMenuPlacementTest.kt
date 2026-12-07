@@ -26,8 +26,8 @@ class EmoteMenuPlacementTest {
     @Test fun measuredMenuStaysWithinPickerAtEveryRowAndScreenEdge() {
         for (width in listOf(120, 320, 540, 960)) {
             for (height in listOf(72, 180, 240, 400)) {
-                for (naturalHeight in listOf(60, 108, 156, 230, 260, 340)) {
-                    val menuWidth = minOf(width, 300)
+                for (naturalHeight in listOf(60, 108, 156, 230, 260, 340, 480)) {
+                    val menuWidth = minOf(width, if (width >= 480) 520 else 300)
                     val menuHeight = minOf(height, naturalHeight)
                     val anchorWidth = width / 4
                     val anchorHeight = 48

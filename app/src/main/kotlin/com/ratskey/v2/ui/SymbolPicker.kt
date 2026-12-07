@@ -11,7 +11,9 @@ import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
+import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AbsListView
@@ -614,18 +616,58 @@ class SymbolPicker(
                 }
             }
         }
-        if (actions.isNotEmpty()) showManagementPopup(anchor, null, actions)
+        if (actions.isNotEmpty()) showManagementPopup(anchor, null, actions, previewText = entry.text)
         return true
     }
 
+    /** A read-only viewport that can pan in both directions without wrapping emote art. */
+    private fun emotePreview(value: String) = object : TextView(context) {
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            // Keep the gesture in the art viewport instead of scrolling the action list.
+            if (event.actionMasked == MotionEvent.ACTION_DOWN)
+                parent?.requestDisallowInterceptTouchEvent(true)
+            val handled = super.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)
+                parent?.requestDisallowInterceptTouchEvent(false)
+            return handled
+        }
+    }.apply {
+        text = value
+        typeface = Typeface.MONOSPACE
+        textSize = 18f
+        setTextColor(tokens.primaryText)
+        gravity = Gravity.TOP or Gravity.LEFT
+        setSingleLine(false)
+        setHorizontallyScrolling(true)
+        ellipsize = null
+        movementMethod = ScrollingMovementMethod.getInstance()
+        isVerticalScrollBarEnabled = true
+        isHorizontalScrollBarEnabled = true
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        background = ThemeSurface(tokens.contentSurface, tokens.contentFill,
+            dp(NativeUiTokens.pickerChipCornerDp).toFloat(), tokens.border, dp(1).toFloat())
+    }
+
     /** Nonfocusable like the IME's existing menu, so opening it never swaps editors. */
-    private fun showManagementPopup(anchor: View, title: String?, actions: List<Pair<ManagementAction, () -> Unit>>) {
+    private fun showManagementPopup(
+        anchor: View,
+        title: String?,
+        actions: List<Pair<ManagementAction, () -> Unit>>,
+        previewText: String? = null,
+    ) {
         dismissManagementPopup()
         if (closed || !isShown || !anchor.isAttachedToWindow) return
-        val column = LinearLayout(context).apply {
-            orientation = VERTICAL
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-        }
+        val visible = Rect()
+        if (!getLocalVisibleRect(visible) || visible.isEmpty) return
+        // Give wide pickers separate preview/action lanes; stack them on smaller phones.
+        // All measured content still uses the existing on-screen placement and scroll fallback.
+        val sideBySide = previewText != null && visible.width() >= dp(480)
+        val popupWidth = dp(if (sideBySide) 520 else 300).coerceAtMost(visible.width())
+        val padding = dp(6)
+        val gap = dp(10)
+        val innerWidth = (popupWidth - 2 * padding).coerceAtLeast(1)
+        val actionWidth = if (sideBySide) dp(290) else innerWidth
+        val column = LinearLayout(context).apply { orientation = VERTICAL }
         if (title != null) column.addView(TextView(context).apply {
             text = title
             textSize = 14f
@@ -657,20 +699,48 @@ class SymbolPicker(
                 if (index > 0) topMargin = dp(16)
             })
         }
-        // IME windows can report misleading space below an anchor. Measure the
-        // complete menu and keep it inside the actually visible picker instead.
-        val visible = Rect()
-        if (!getLocalVisibleRect(visible) || visible.isEmpty) return
-        val popupWidth = dp(300).coerceAtMost(visible.width())
         column.measure(
+            MeasureSpec.makeMeasureSpec(actionWidth, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        val actionHeight = column.measuredHeight
+        val panel = LinearLayout(context).apply {
+            orientation = if (sideBySide) HORIZONTAL else VERTICAL
+            setPadding(padding, padding, padding, padding)
+        }
+        if (previewText != null) {
+            val viewport = emotePreview(previewText)
+            val viewportWidth = if (sideBySide) innerWidth - actionWidth - gap else innerWidth
+            val innerHeight = (visible.height() - 2 * padding).coerceAtLeast(1)
+            val maxPreviewHeight = if (sideBySide) {
+                maxOf(dp(120), actionHeight).coerceAtMost(innerHeight)
+            } else {
+                // Keep the controls visible when possible. A genuinely tiny picker
+                // gets an independently scrollable preview and scrollable popup.
+                (innerHeight - actionHeight - gap).coerceIn(dp(64), dp(156)).coerceAtMost(innerHeight)
+            }
+            viewport.minHeight = minOf(dp(64), maxPreviewHeight)
+            viewport.measure(
+                MeasureSpec.makeMeasureSpec(viewportWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(maxPreviewHeight, MeasureSpec.AT_MOST),
+            )
+            val viewportHeight = if (sideBySide) maxPreviewHeight else viewport.measuredHeight
+            panel.addView(viewport, LayoutParams(viewportWidth, viewportHeight).apply {
+                if (sideBySide) marginEnd = gap else bottomMargin = gap
+            })
+        }
+        panel.addView(column, LayoutParams(actionWidth, -2))
+        // IME windows can report misleading space below an anchor. Measure the
+        // whole popup and bound it by the actually visible picker.
+        panel.measure(
             MeasureSpec.makeMeasureSpec(popupWidth, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
         )
-        val popupHeight = column.measuredHeight.coerceAtMost(visible.height())
+        val popupHeight = panel.measuredHeight.coerceAtMost(visible.height())
         if (popupHeight <= 0) return
-        val content = ScrollView(context).apply {
-            addView(column, ViewGroup.LayoutParams(-1, -2))
-        }
+        val content: View = if (panel.measuredHeight > popupHeight) ScrollView(context).apply {
+            addView(panel, ViewGroup.LayoutParams(-1, -2))
+        } else panel
         val window = PopupWindow(content, popupWidth, popupHeight, false).apply {
             setBackgroundDrawable(ThemeSurface(tokens.background, tokens.backgroundFill,
                 dp(NativeUiTokens.pickerChipCornerDp).toFloat(), tokens.highlightText, dp(1).toFloat()))
